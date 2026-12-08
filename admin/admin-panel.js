@@ -478,6 +478,8 @@ function limparListenersAtivos() {
         window.lastNotificationCheck = null;
         window.isInitialLoad = false;
         window.carregandoSolicitacoes = false;
+        carregandoSolicitacoes = false;
+        window.tentativaRecarga = false;
         window.autoUpdateInterval && clearInterval(window.autoUpdateInterval);
         window.autoUpdateInterval = null;
         window.slaAlertedItems = {};
@@ -2028,17 +2030,9 @@ window.addEventListener('DOMContentLoaded', async function() {
                             }
                         }, 1000);
                         
-                        // Carregar dados da aplicação com timeout aumentado
+                        // O listener controla o carregamento após validar as permissões.
                         debugLog('[DEBUG] Iniciando carregamento de solicitações...');
-                        setTimeout(async () => {
-                            try {
-                                await carregarSolicitacoes();
-                                debugLog('[DEBUG] Solicitações carregadas com sucesso');
-                            } catch (error) {
-                                console.error('[ERRO] Falha no carregamento de solicitações:', error);
-                                showToast('Erro', 'Falha ao carregar dados. Recarregue a página.', 'error');
-                            }
-                        }, 500);
+                        await carregarSolicitacoes();
                         
                     } else {
                         debugLog('[DEBUG] Usuário sem permissões - mantendo na tela de login');
@@ -2084,7 +2078,12 @@ window.addEventListener('DOMContentLoaded', async function() {
                 }
             } catch (authError) {
                 console.error('[ERRO] Erro no listener de autenticação:', authError);
-                showToast('Erro', 'Erro na autenticação. Tentando modo offline...', 'error');
+                showToast('Erro', 'Não foi possível carregar o painel. Tente entrar novamente.', 'error');
+            } finally {
+                if (window._mainLoader) {
+                    window._mainLoader.remove();
+                    window._mainLoader = null;
+                }
             }
         });
     }
@@ -2260,6 +2259,15 @@ window.handleLogin = async function(event) {
             return;
         }
 
+        const painel = document.getElementById('admin-panel');
+        if (painel && !window._mainLoader) {
+            const loader = document.createElement('div');
+            loader.className = 'loader';
+            loader.innerHTML = `<div class='loader-spinner'></div> <span>Carregando...</span>`;
+            painel.appendChild(loader);
+            window._mainLoader = loader;
+        }
+
         console.log('🚀🚀🚀 [LOGIN DEBUG] Tentando signInWithEmailAndPassword...');
         const userCredential = await window.auth.signInWithEmailAndPassword(email, senha);
         console.log('🚀🚀🚀 [LOGIN DEBUG] signInWithEmailAndPassword SUCESSO!');
@@ -2314,19 +2322,15 @@ window.handleLogin = async function(event) {
             }
         }
         
-        // Exibe loader dentro do painel principal
-        const painel = document.getElementById('admin-panel');
-        let loader = document.createElement('div');
-        loader.className = 'loader';
-        loader.innerHTML = `<div class='loader-spinner'></div> <span>Carregando...</span>`;
-        painel.appendChild(loader);
-        window._mainLoader = loader;
-        
         // NÃO chamar mostrarSecaoPainel aqui - será chamado pelo onAuthStateChanged
         debugLog('[DEBUG] Login concluído, aguardando onAuthStateChanged carregar dados do usuário...');
         
     } catch (error) {
         console.error('[ERRO] handleLogin: falha no login:', error);
+        if (window._mainLoader) {
+            window._mainLoader.remove();
+            window._mainLoader = null;
+        }
         
         // ========== FASE 4: REGISTRAR TENTATIVA FALHADA E RATE LIMIT ==========
         const result = window.loginRateLimiter?.recordAttempt(email);
@@ -4888,8 +4892,6 @@ async function carregarSolicitacoes() {
         window.autoUpdateInterval = null;
     }
     
-    window.carregandoSolicitacoes = true;
-    
     // Verificar se estamos na tela de relatórios ou em modo logs - se sim, não carregar cards
     const relatoriosSection = document.getElementById('relatorios-section');
     const adminPanel = document.getElementById('admin-panel');
@@ -4958,6 +4960,7 @@ async function carregarSolicitacoes() {
     }
     
     try {
+        window.carregandoSolicitacoes = true;
         carregandoSolicitacoes = true;
         debugLog('[DEBUG] === INÍCIO DO CARREGAMENTO DE SOLICITAÇÕES ===');
         debugLog('[DEBUG] Buscando solicitações da coleção "solicitacoes"...');
@@ -5242,6 +5245,11 @@ async function carregarSolicitacoes() {
     } finally {
         console.log('[DEBUG] FINALLY: Entrando no finally block');
         window.carregandoSolicitacoes = false;
+        carregandoSolicitacoes = false;
+        if (window._mainLoader) {
+            window._mainLoader.remove();
+            window._mainLoader = null;
+        }
         
         // Configurar listener de notificações em tempo real apenas uma vez
         if (!window.notificationListenerConfigured) {

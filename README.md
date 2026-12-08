@@ -12,6 +12,13 @@ Sistema completo de gerenciamento de solicitações para clínicas YUNA com PWA 
 - **👥 Portal Acompanhantes:** [https://clinicasyuna.github.io/yuna/acompanhantes/](https://clinicasyuna.github.io/yuna/acompanhantes/)
 - **👨‍💼 Painel Admin:** [https://clinicasyuna.github.io/yuna/admin/](https://clinicasyuna.github.io/yuna/admin/)
 
+## Validação do login administrativo
+
+Execute `node --test admin/admin-login.test.cjs` (Node.js 18 ou superior).
+Os testes usam Firebase e DOM simulados, sem acessar dados reais, e cobrem
+o carregamento após login, a sequência sair/entrar sem atualizar a página
+e a liberação dos indicadores e travas de carregamento em caso de falha.
+
 ## 🚀 **DEPLOY AUTOMÁTICO - SIGA ESTES PASSOS**
 
 ### **✅ Opção 1: Netlify (RECOMENDADO)**
