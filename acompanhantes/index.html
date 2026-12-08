@@ -2613,6 +2613,7 @@
                 const snapshot = await window.db.collection('solicitacoes')
                     .where('usuarioId', '==', userId)  // CORRETO: usar usuarioId
                     .get();
+                if (window.auth.currentUser?.uid !== userId) return;
                 
                 let total = 0, pendentes = 0, concluidas = 0, canceladas = 0, atrasadas = 0;
                 const agora = new Date();
@@ -2621,6 +2622,7 @@
                 
                 snapshot.forEach(doc => {
                     const data = doc.data();
+                    const status = normalizarStatusSolicitacao(data.status);
                     total++;
                     
                     console.log('[DEBUG-RESUMO] Processando solicitação:', {
@@ -2632,22 +2634,22 @@
                     });
                     
                     // Contar pendentes (incluindo em-andamento como pendente)
-                    if (data.status === 'pendente' || data.status === 'em-andamento') {
+                    if (status === 'pendente' || status === 'em-andamento') {
                         pendentes++;
                     }
                     
                     // Contar finalizadas
-                    if (data.status === 'finalizada') {
+                    if (status === 'finalizada') {
                         concluidas++;
                     }
 
                     // Contar canceladas
-                    if (data.status === 'cancelada') {
+                    if (status === 'cancelada') {
                         canceladas++;
                     }
                     
                     // Atrasadas: status pendente/em-andamento e tempo limite excedido
-                    if ((data.status === 'pendente' || data.status === 'em-andamento')) {
+                    if (status === 'pendente' || status === 'em-andamento') {
                         // Verificar se está atrasada baseado no tempo de criação
                         let dataCriacao = null;
                         if (data.criadoEm && typeof data.criadoEm.toDate === 'function') {
@@ -2698,21 +2700,7 @@
                     return;
                 }
                 
-                    // Dupla query para garantir retrocompatibilidade (usuarioId e userId)
-                    const uid = window.auth.currentUser.uid;
-                    const [snap1, snap2] = await Promise.all([
-                        window.db.collection('solicitacoes').where('usuarioId', '==', uid).limit(50).get(),
-                        window.db.collection('solicitacoes').where('userId', '==', uid).limit(50).get()
-                    ]);
-                
-                    const solicitacoesMap = new Map();
-                    [snap1, snap2].forEach(snapshot => {
-                        snapshot.forEach(doc => {
-                            solicitacoesMap.set(doc.id, { id: doc.id, ...doc.data() });
-                    });
-                });
-                
-                    let solicitacoes = Array.from(solicitacoesMap.values());
+                const solicitacoes = await buscarSolicitacoesDoUsuario(window.auth.currentUser.uid);
                 
                     // Ordenar por data (criadoEm prioritário, fallback para dataAbertura)
                 solicitacoes.sort((a, b) => {
@@ -2801,6 +2789,7 @@
                             : getStatusInfo(sol.status);
                         const tipoIcon = getTipoIcon(sol.tipo || sol.equipe);
                         const numeroSolicitacao = sol.numeroSolicitacao || `DOC-${String(sol.id || '').slice(-6).toUpperCase()}`;
+                        const descricao = sol.descricao || sol.detalhes || sol.observacoes;
                         
                         return `
                             <div style="background: white; border-radius: 12px; padding: 20px; margin-bottom: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); border-left: 4px solid ${statusInfo.cor};">
@@ -2809,7 +2798,7 @@
                                         <span style="font-size: 24px;">${tipoIcon}</span>
                                         <div>
                                             <h4 style="margin: 0; color: #374151; font-size: 16px; font-weight: 600;">
-                                                ${sol.tipo || sol.equipe || 'Serviço'} - ${sol.prioridade || 'normal'}
+                                                ${escaparTextoSolicitacao(sol.tipo || sol.equipe || 'Serviço')} - ${escaparTextoSolicitacao(sol.prioridade || 'normal')}
                                             </h4>
                                         </div>
                                     </div>
@@ -2823,10 +2812,10 @@
                                     </div>
                                 </div>
                                 
-                                ${sol.descricao ? `
+                                ${descricao ? `
                                     <div style="background: #f9fafb; padding: 12px; border-radius: 8px; margin-bottom: 12px;">
                                         <p style="margin: 0; font-size: 14px; color: #374151; line-height: 1.4;">
-                                            ${sol.descricao}
+                                            ${escaparTextoSolicitacao(descricao)}
                                         </p>
                                     </div>
                                 ` : ''}
@@ -2834,7 +2823,7 @@
                                 ${sol.slaEmPausa && sol.motivoPausa ? `
                                     <div style="background: #f3e8ff; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; border-left: 3px solid #8b5cf6;">
                                         <p style="margin: 0; font-size: 13px; color: #7c3aed; line-height: 1.4;">
-                                            <strong>⏸️ Motivo da pausa:</strong> ${sol.motivoPausa}
+                                            <strong>⏸️ Motivo da pausa:</strong> ${escaparTextoSolicitacao(sol.motivoPausa)}
                                         </p>
                                     </div>
                                 ` : ''}
@@ -2842,15 +2831,15 @@
                                 ${sol.status === 'cancelada' && sol.motivoCancelamento ? `
                                     <div style="background: #f3f4f6; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; border-left: 3px solid #6b7280;">
                                         <p style="margin: 0; font-size: 13px; color: #374151; line-height: 1.4;">
-                                            <strong>🚫 Motivo do cancelamento:</strong> ${sol.motivoCancelamento}
+                                            <strong>🚫 Motivo do cancelamento:</strong> ${escaparTextoSolicitacao(sol.motivoCancelamento)}
                                         </p>
                                     </div>
                                 ` : ''}
                                 
                                 <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #6b7280; gap: 10px; flex-wrap: wrap;">
-                                    <span>🆔 Nº: <strong>${numeroSolicitacao}</strong></span>
-                                    <span>📍 Quarto: ${sol.quarto || 'N/A'}</span>
-                                    <span>👥 ${sol.equipe || 'Equipe não definida'}</span>
+                                    <span>🆔 Nº: <strong>${escaparTextoSolicitacao(numeroSolicitacao)}</strong></span>
+                                    <span>📍 Quarto: ${escaparTextoSolicitacao(sol.quarto || 'N/A')}</span>
+                                    <span>👥 ${escaparTextoSolicitacao(sol.equipe || 'Equipe não definida')}</span>
                                 </div>
                             </div>
                         `;
@@ -3904,7 +3893,7 @@
                     </div>
                     <div class="form-group">
                         <label class="form-label">Descrição do Problema</label>
-                        <textarea id="descricao-problema" class="form-input" rows="3" placeholder="Descreva detalhadamente o problema..." required>${descricaoManutencao}</textarea>
+                        <textarea id="descricao-problema" class="form-input" rows="3" placeholder="Descreva detalhadamente o problema..." required>${escaparTextoSolicitacao(descricaoManutencao)}</textarea>
                     </div>
                     ${camposComuns}
                 `;
@@ -3925,7 +3914,7 @@
                     </div>
                     <div class="form-group">
                         <label class="form-label">Observações</label>
-                        <textarea id="observacoes-higienizacao" class="form-input" rows="3" placeholder="Informações adicionais...">${observacoesHigienizacao}</textarea>
+                        <textarea id="observacoes-higienizacao" class="form-input" rows="3" placeholder="Informações adicionais...">${escaparTextoSolicitacao(observacoesHigienizacao)}</textarea>
                     </div>
                     ${camposComuns}
                 `;
@@ -3944,7 +3933,7 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label">Detalhes da Solicitação</label>
-                    <textarea id="detalhes-hotelaria" class="form-input" rows="3" placeholder="Especifique sua necessidade..." required>${detalhesHotelaria}</textarea>
+                    <textarea id="detalhes-hotelaria" class="form-input" rows="3" placeholder="Especifique sua necessidade..." required>${escaparTextoSolicitacao(detalhesHotelaria)}</textarea>
                 </div>
                 ${camposComuns}
             `;
@@ -3984,11 +3973,11 @@
                 </div>
                 <div class="confirmacao-linha">
                     <span class="confirmacao-chave">Horário preferencial</span>
-                    <span class="confirmacao-valor">${horario}</span>
+                    <span class="confirmacao-valor">${escaparTextoSolicitacao(horario)}</span>
                 </div>
                 <div class="confirmacao-linha">
                     <span class="confirmacao-chave">Detalhes</span>
-                    <span class="confirmacao-valor">${detalhe}</span>
+                    <span class="confirmacao-valor">${escaparTextoSolicitacao(detalhe)}</span>
                 </div>
                 <div class="confirmacao-estimativa">${obterEstimativaAtendimento(solicitacaoWizardDados.prioridade)}</div>
             `;
@@ -4186,20 +4175,14 @@
                 console.warn('[ENVIAR SOLICITACAO] Envio já em andamento, ignorando chamada duplicada.');
                 return;
             }
-            window._enviandoSolicitacao = true;
-            const btnEnviar = document.getElementById('btn-enviar-solicitacao');
-            if (btnEnviar) { btnEnviar.disabled = true; btnEnviar.style.opacity = '0.6'; }
-
+            const currentUser = firebase.auth().currentUser;
             if (!currentUser || !equipeSelecionada) {
                 showToast('Erro', 'Usuário não autenticado ou equipe não selecionada!', 'error');
-                console.error('[ENVIAR SOLICITACAO] Usuário não autenticado ou equipe não selecionada!', { currentUser, equipeSelecionada });
-                window._enviandoSolicitacao = false;
-                if (btnEnviar) { btnEnviar.disabled = false; btnEnviar.style.opacity = '1'; }
                 return;
             }
 
             // Padronizar equipe (minúsculo, sem acento)
-            let equipePadronizada = (equipeSelecionada || '').toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+            const equipePadronizada = equipeSelecionada.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
             const equipesValidas = ['manutencao', 'higienizacao', 'hotelaria'];
             if (!equipesValidas.includes(equipePadronizada)) {
                 showToast('Erro', 'Equipe selecionada inválida!', 'error');
@@ -4223,6 +4206,10 @@
                 return;
             }
 
+            window._enviandoSolicitacao = true;
+            const btnEnviar = document.getElementById('btn-enviar-solicitacao');
+            if (btnEnviar) { btnEnviar.disabled = true; btnEnviar.style.opacity = '0.6'; }
+
             try {
                 // **BUSCAR EM MÚLTIPLAS COLEÇÕES PORQUE USUÁRIOS PODEM ESTAR EM DIFERENTES COLEÇÕES**
                 console.log('[DEBUG] Buscando usuário por email...');
@@ -4235,13 +4222,10 @@
                 
                 // 1. Tentar em usuarios_acompanhantes primeiro
                 console.log('[DEBUG] 🔍 Buscando em usuarios_acompanhantes...');
-                const acompanhantesSnapshot = await window.db.collection('usuarios_acompanhantes')
-                    .where('email', '==', currentUser.email)
-                    .get();
+                const perfilAcompanhante = await window.db.collection('usuarios_acompanhantes').doc(currentUser.uid).get();
                 
-                if (!acompanhantesSnapshot.empty) {
-                    const userDoc = acompanhantesSnapshot.docs[0];
-                    const userData = userDoc.data();
+                if (perfilAcompanhante.exists) {
+                    const userData = perfilAcompanhante.data();
                     console.log('[DEBUG] ✅ Usuário encontrado em usuarios_acompanhantes:', userData);
                     console.log('[DEBUG] 🏠 Quarto no Firestore (ORIGINAL):', userData.quarto);
                     console.log('[DEBUG] 🏠 Tipo do quarto:', typeof userData.quarto);
@@ -4258,13 +4242,10 @@
                 } else {
                     // 2. Se não encontrou, tentar em usuarios_equipe
                     console.log('[DEBUG] 🔍 Buscando em usuarios_equipe...');
-                    const equipeSnapshot = await window.db.collection('usuarios_equipe')
-                        .where('email', '==', currentUser.email)
-                        .get();
+                    const perfilEquipe = await window.db.collection('usuarios_equipe').doc(currentUser.uid).get();
                     
-                    if (!equipeSnapshot.empty) {
-                        const userDoc = equipeSnapshot.docs[0];
-                        const userData = userDoc.data();
+                    if (perfilEquipe.exists) {
+                        const userData = perfilEquipe.data();
                         console.log('[DEBUG] ✅ Usuário encontrado em usuarios_equipe:', userData);
                         
                         nomeAtualizado = userData.nome || nomeAtualizado;
@@ -4274,13 +4255,10 @@
                     } else {
                         // 3. Se não encontrou em nenhuma, tentar usuarios_admin
                         console.log('[DEBUG] 🔍 Buscando em usuarios_admin...');
-                        const adminSnapshot = await window.db.collection('usuarios_admin')
-                            .where('email', '==', currentUser.email)
-                            .get();
+                        const perfilAdmin = await window.db.collection('usuarios_admin').doc(currentUser.uid).get();
                         
-                        if (!adminSnapshot.empty) {
-                            const userDoc = adminSnapshot.docs[0];
-                            const userData = userDoc.data();
+                        if (perfilAdmin.exists) {
+                            const userData = perfilAdmin.data();
                             console.log('[DEBUG] ✅ Usuário encontrado em usuarios_admin:', userData);
                             
                             nomeAtualizado = userData.nome || nomeAtualizado;
@@ -4327,12 +4305,12 @@
                 };
                 
                 // Coletar dados específicos baseado na equipe
-                switch(equipeSelecionada) {
+                switch(equipePadronizada) {
                     case 'manutencao':
                         const tipoManutencaoInput = document.getElementById('tipo-manutencao');
                         const descricaoProblemaInput = document.getElementById('descricao-problema');
                         const tipoManutencao = tipoManutencaoInput ? tipoManutencaoInput.value : (solicitacaoWizardDados.tipo || '');
-                        const descricaoProblema = descricaoProblemaInput ? descricaoProblemaInput.value : (solicitacaoWizardDados.descricao || '');
+                        const descricaoProblema = (descricaoProblemaInput?.value ?? solicitacaoWizardDados.descricao ?? '').trim();
                         
                         if (!tipoManutencao || !descricaoProblema) {
                             showToast('Erro', 'Preencha todos os campos obrigatórios!', 'error');
@@ -4368,7 +4346,7 @@
                         const tipoHotelariaInput = document.getElementById('tipo-hotelaria');
                         const detalhesHotelariaInput = document.getElementById('detalhes-hotelaria');
                         const tipoHotelaria = tipoHotelariaInput ? tipoHotelariaInput.value : (solicitacaoWizardDados.tipo || '');
-                        const detalhesHotelaria = detalhesHotelariaInput ? detalhesHotelariaInput.value : (solicitacaoWizardDados.detalhes || '');
+                        const detalhesHotelaria = (detalhesHotelariaInput?.value ?? solicitacaoWizardDados.detalhes ?? '').trim();
                         
                         if (!tipoHotelaria || !detalhesHotelaria) {
                             showToast('Erro', 'Preencha todos os campos obrigatórios!', 'error');
@@ -4387,6 +4365,10 @@
                 
                 // Gerar número sequencial no formato YYYYMMDD-0001
                 const numeroSolicitacao = await gerarNumeroSolicitacaoSequencial();
+
+                if (firebase.auth().currentUser?.uid !== currentUser.uid) {
+                    throw new Error('A sessão mudou durante o envio da solicitação.');
+                }
 
                 // Salvar no Firestore já com número de solicitação
                 const docRef = await window.db.collection('solicitacoes').add({
@@ -4451,7 +4433,9 @@
         function showToast(titulo, mensagem, tipo) {
             const toast = document.createElement('div');
             toast.className = `toast ${tipo}`;
-            toast.innerHTML = `<strong>${titulo}:</strong> ${mensagem}`;
+            const destaque = document.createElement('strong');
+            destaque.textContent = `${titulo}:`;
+            toast.append(destaque, ` ${mensagem}`);
             
             document.body.appendChild(toast);
             
@@ -4524,6 +4508,40 @@
             console.log('💡 Para usar: Abra o console e execute debugHistoricoSolicitacoes()');
         };
 
+        function escaparTextoSolicitacao(valor) {
+            return String(valor ?? '').replace(/[&<>"']/g, caractere => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[caractere]);
+        }
+
+        function normalizarStatusSolicitacao(status) {
+            if (['em_andamento', 'em andamento'].includes(status)) return 'em-andamento';
+            if (['finalizado', 'concluido', 'concluído'].includes(status)) return 'finalizada';
+            return status;
+        }
+
+        async function buscarSolicitacoesDoUsuario(uid) {
+            const colecao = window.db.collection('solicitacoes');
+            const atual = await colecao.where('usuarioId', '==', uid).limit(50).get();
+            const solicitacoes = new Map();
+            const adicionar = snapshot => snapshot.forEach(doc => {
+                const dados = doc.data();
+                if ((dados.usuarioId ?? dados.userId) !== uid) return;
+                solicitacoes.set(doc.id, { ...dados, id: doc.id, status: normalizarStatusSolicitacao(dados.status) });
+            });
+            adicionar(atual);
+            try {
+                adicionar(await colecao.where('userId', '==', uid).limit(50).get());
+            } catch (error) {
+                if (error.code !== 'permission-denied') throw error;
+                console.warn('[SOLICITAÇÕES] As regras não permitem consultar pelo campo legado userId.');
+            }
+            if (window.auth.currentUser?.uid !== uid) {
+                throw new Error('A sessão mudou durante a consulta de solicitações.');
+            }
+            return Array.from(solicitacoes.values());
+        }
+
         // Função para mostrar histórico de solicitações
         async function showHistorico() {
             try {
@@ -4535,38 +4553,7 @@
 
                 showToast('Carregando...', 'Buscando seu histórico de solicitações...', 'info');
 
-                // Buscar todas as solicitações do usuário (sem orderBy para evitar erro de índice)
-                console.log('[DEBUG-HISTORICO] Buscando solicitações para usuarioId:', user.uid);
-                console.log('[DEBUG-HISTORICO] 🔍 GARANTINDO busca por UID, não por quarto');
-                
-                // MÚLTIPLAS QUERIES para garantir que não perdemos nenhuma solicitação
-                const queries = [
-                    // Query principal por usuarioId (campo novo)
-                    window.db.collection('solicitacoes')
-                        .where('usuarioId', '==', user.uid)
-                        .limit(50),
-                    
-                    // Query backup por userId (campo antigo, para retrocompatibilidade)
-                    window.db.collection('solicitacoes')
-                        .where('userId', '==', user.uid)
-                        .limit(50)
-                ];
-                
-                console.log('[DEBUG-HISTORICO] Executando múltiplas queries para garantir dados completos...');
-                
-                const resultados = await Promise.all(queries.map(q => q.get()));
-                
-                // Combinar resultados removendo duplicatas por ID
-                const solicitacoesMap = new Map();
-                resultados.forEach((snapshot, index) => {
-                    console.log(`[DEBUG-HISTORICO] Query ${index + 1} encontrou: ${snapshot.size} solicitações`);
-                    snapshot.forEach(doc => {
-                        const data = doc.data();
-                        solicitacoesMap.set(doc.id, { id: doc.id, ...data });
-                    });
-                });
-                
-                const solicitacoes = Array.from(solicitacoesMap.values());
+                const solicitacoes = await buscarSolicitacoesDoUsuario(user.uid);
                 
                 console.log('[DEBUG-HISTORICO] Total único de solicitações encontradas:', solicitacoes.length);
 
@@ -4631,7 +4618,7 @@
                     };
                     
                     // Determinar descrição correta baseada na equipe
-                    let descricaoTexto = 'undefined';
+                    let descricaoTexto = 'Não informada';
                     if (data.descricao) {
                         descricaoTexto = data.descricao;
                     } else if (data.detalhes) {
@@ -4660,16 +4647,16 @@
                         <div class="historico-item" style="border: 1px solid #e5e7eb; border-left: 4px solid ${borderCor}; border-radius: 8px; padding: 16px; margin-bottom: 12px; background: white;">
                             <div style="display: flex; justify-content: space-between; margin-bottom: 8px; gap: 8px;">
                                 <div style="display: flex; flex-direction: column; gap: 2px;">
-                                    <strong style="color: #374151;">${tituloDisplay}</strong>
-                                    <small style="color: #6b7280;"><strong>🆔 Nº:</strong> ${numeroSolicitacao}</small>
+                                    <strong style="color: #374151;">${escaparTextoSolicitacao(tituloDisplay)}</strong>
+                                    <small style="color: #6b7280;"><strong>🆔 Nº:</strong> ${escaparTextoSolicitacao(numeroSolicitacao)}</small>
                                 </div>
                                 <span style="background: ${badgeCor}; color: white; padding: 4px 8px; border-radius: 12px; font-size: 12px; font-weight: bold;">
-                                    ${statusTexto[data.status] || data.status}
+                                    ${Object.hasOwn(statusTexto, data.status) ? statusTexto[data.status] : 'Status desconhecido'}
                                 </span>
                             </div>
-                            <p style="margin: 8px 0; color: #6b7280;"><strong>Descrição:</strong> ${descricaoTexto}</p>
-                            ${statusEmPausa && data.motivoPausa ? `<p style="margin: 8px 0; color: #7c3aed; background: #f3e8ff; padding: 8px 12px; border-radius: 6px; font-size: 13px;"><strong>⏸️ Motivo da pausa:</strong> ${data.motivoPausa}</p>` : ''}
-                            ${data.status === 'cancelada' && data.motivoCancelamento ? `<p style="margin: 8px 0; color: #374151; background: #f3f4f6; padding: 8px 12px; border-radius: 6px; font-size: 13px;"><strong>🚫 Motivo do cancelamento:</strong> ${data.motivoCancelamento}</p>` : ''}
+                            <p style="margin: 8px 0; color: #6b7280;"><strong>Descrição:</strong> ${escaparTextoSolicitacao(descricaoTexto)}</p>
+                            ${statusEmPausa && data.motivoPausa ? `<p style="margin: 8px 0; color: #7c3aed; background: #f3e8ff; padding: 8px 12px; border-radius: 6px; font-size: 13px;"><strong>⏸️ Motivo da pausa:</strong> ${escaparTextoSolicitacao(data.motivoPausa)}</p>` : ''}
+                            ${data.status === 'cancelada' && data.motivoCancelamento ? `<p style="margin: 8px 0; color: #374151; background: #f3f4f6; padding: 8px 12px; border-radius: 6px; font-size: 13px;"><strong>🚫 Motivo do cancelamento:</strong> ${escaparTextoSolicitacao(data.motivoCancelamento)}</p>` : ''}
                             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px;">
                                 <small style="color: #9ca3af;"><strong>Criado em:</strong> ${criadoEm.toLocaleDateString('pt-BR')} às ${criadoEm.toLocaleTimeString('pt-BR')}</small>
                                 ${data.finalizadoEm ? `<small style="color: #9ca3af;"><strong>Finalizado em:</strong> ${data.finalizadoEm.toDate ? data.finalizadoEm.toDate().toLocaleDateString('pt-BR') + ' às ' + data.finalizadoEm.toDate().toLocaleTimeString('pt-BR') : new Date(data.finalizadoEm).toLocaleDateString('pt-BR')}</small>` : ''}

@@ -18,10 +18,16 @@ async function verificarUsuarioAdminJS(user) {
     
     console.log('🎯🎯🎯 [VERIFICAR USUARIO DEBUG] Consultando usuarios_admin...');
     // Verificar se existe na coleção usuarios_admin
-    const adminDoc = await window.db.collection('usuarios_admin').doc(user.uid).get();
-    console.log('🎯🎯🎯 [VERIFICAR USUARIO DEBUG] adminDoc.exists:', adminDoc.exists);
+    let adminDoc;
+    try {
+      adminDoc = await window.db.collection('usuarios_admin').doc(user.uid).get();
+    } catch (error) {
+      if (error.code !== 'permission-denied') throw error;
+      console.info('[PERMISSÕES] Acesso administrativo não concedido; verificando cadastro de equipe.');
+    }
+    console.log('🎯🎯🎯 [VERIFICAR USUARIO DEBUG] adminDoc.exists:', adminDoc?.exists);
     
-    if (adminDoc.exists) {
+    if (adminDoc?.exists) {
       const dadosAdmin = adminDoc.data();
       console.log('🎯🎯🎯 [VERIFICAR USUARIO DEBUG] Dados admin encontrados:', dadosAdmin);
       console.log('✅ Usuário admin encontrado:', dadosAdmin);
@@ -71,6 +77,7 @@ async function verificarUsuarioAdminJS(user) {
       return {
         ...dadosEquipe,
         uid: user.uid,
+        equipe: dadosEquipe.equipe ?? dadosEquipe.departamento,
         isAdmin: false,
         isEquipe: true,
         role: 'equipe',

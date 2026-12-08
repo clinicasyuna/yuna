@@ -1490,7 +1490,9 @@ function showToast(titulo, mensagem, tipo) {
     console.log(`[DEBUG] showToast chamado: ${titulo} - ${mensagem} (${tipo})`);
     var toast = document.createElement('div');
     toast.className = 'toast ' + tipo;
-    toast.innerHTML = `<strong>${titulo}:</strong> ${mensagem}`;
+    const destaque = document.createElement('strong');
+    destaque.textContent = `${titulo}:`;
+    toast.append(destaque, ` ${mensagem}`);
     document.body.appendChild(toast);
     setTimeout(() => toast.classList.add('show'), 100);
     setTimeout(() => {
@@ -4831,6 +4833,27 @@ window.removerUsuario = async function(userId) {
 let carregandoSolicitacoes = false;
 let timeoutRecarregar = null;
 
+function escaparTextoSolicitacao(valor) {
+    return String(valor ?? '').replace(/[&<>"']/g, caractere => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[caractere]);
+}
+
+function normalizarStatusSolicitacao(status) {
+    if (['em_andamento', 'em andamento'].includes(status)) return 'em-andamento';
+    if (['finalizado', 'concluido', 'concluído'].includes(status)) return 'finalizada';
+    return status;
+}
+
+function consultarSolicitacoesDoPainel(usuario) {
+    const colecao = window.db.collection('solicitacoes');
+    if (usuario?.role === 'admin' || usuario?.role === 'super_admin') return colecao;
+    if ((usuario?.role === 'equipe' || usuario?.isEquipe) && usuario.equipe) {
+        return colecao.where('equipe', '==', usuario.equipe);
+    }
+    throw new Error('Usuário sem equipe ou permissão para consultar solicitações.');
+}
+
 async function carregarSolicitacoes() {
     // Iniciar timer de performance
     const timerId = window.perfMonitor?.startTimer('carregarSolicitacoes');
@@ -4962,36 +4985,7 @@ async function carregarSolicitacoes() {
         console.log('[DEBUG] Projeto:', window.db.app.options.projectId);
         console.log('[DEBUG] Coleção: solicitacoes');
         
-        // OTIMIZAÇÃO: Usar QueryHelper para busca com paginação (se disponível)
-        let snapshot;
-        try {
-            if (window.queryHelper) {
-                console.log('[DEBUG] Usando QueryHelper para busca otimizada com paginação...');
-                const resultado = await window.queryHelper.buscarSolicitacoes({
-                    filtros: isEquipe ? { equipe: usuarioAdmin.equipe } : {},
-                    limit: 50,
-                    ordenacao: { campo: 'criadoEm', direcao: 'desc' }
-                });
-                
-                // Se QueryHelper retornou dados válidos, usar Firestore query para compatibilidade
-                if (resultado && (resultado.solicitacoes?.length > 0 || resultado.docs?.length > 0 || Array.isArray(resultado))) {
-                    console.log('[DEBUG] QueryHelper retornou resultados, usando Firestore query para compatibilidade...');
-                    snapshot = await window.db.collection('solicitacoes').get();
-                } else {
-                    // Se QueryHelper retornou vazio, usar query simples do Firestore
-                    console.log('[DEBUG] QueryHelper retornou vazio, usando fallback Firestore...');
-                    snapshot = await window.db.collection('solicitacoes').get();
-                }
-            } else {
-                // Fallback padrão: query simples do Firestore
-                console.log('[DEBUG] QueryHelper não disponível - usando query simples Firestore...');
-                snapshot = await window.db.collection('solicitacoes').get();
-            }
-        } catch (queryError) {
-            console.error('[ERRO QueryHelper] Falha na busca otimizada:', queryError);
-            console.log('[DEBUG] Caindo para fallback Firestore por causa do erro...');
-            snapshot = await window.db.collection('solicitacoes').get();
-        }
+        const snapshot = await consultarSolicitacoesDoPainel(usuarioAdmin).get();
         
         console.log('[DEBUG] Snapshot recebido:', {
             size: snapshot.size,
@@ -5019,39 +5013,7 @@ async function carregarSolicitacoes() {
             console.error('[ERRO] Usuário não autenticado!');
         }
         
-        if (snapshot.empty) {
-            console.warn('[AVISO] Coleção solicitacoes está vazia no Firestore');
-            console.log('[DEBUG] Verificar se há dados na coleção solicitacoes no projeto:', window.db.app.options.projectId);
-            
-            // TESTE DIRETO: Tentar acessar o documento específico do Firebase Console
-            console.log('[TESTE] Verificando documento específico 2yKdMYESGGMQqLOwGC6T...');
-            try {
-                const docRef = window.db.collection('solicitacoes').doc('2yKdMYESGGMQqLOwGC6T');
-                const docSnap = await docRef.get();
-                if (docSnap.exists) {
-                    console.log('✅ DOCUMENTO ESPECÍFICO ENCONTRADO:', docSnap.data());
-                } else {
-                    console.log('❌ DOCUMENTO ESPECÍFICO NÃO EXISTE');
-                }
-            } catch (docError) {
-                console.error('❌ ERRO AO ACESSAR DOCUMENTO ESPECÍFICO:', docError);
-            }
-            
-            // TESTE: Verificar outras possíveis coleções
-            const testeColes = ['solicitacao', 'pedidos', 'requests', 'tickets'];
-            for (const nomeCole of testeColes) {
-                try {
-                    const testSnapshot = await window.db.collection(nomeCole).limit(1).get();
-                    if (!testSnapshot.empty) {
-                        console.log(`🔍 ENCONTRADA: Coleção '${nomeCole}' tem ${testSnapshot.size} documento(s)`);
-                    }
-                } catch (e) {
-                    // Ignorar coleções inexistentes
-                }
-            }
-        } else {
-            debugLog('[DEBUG] Processando', snapshot.size, 'documentos da coleção solicitacoes');
-        }
+        debugLog('[DEBUG] Processando', snapshot.size, 'documentos da consulta de solicitações');
         
         const solicitacoes = [];
         let pendentes = 0;
@@ -5073,7 +5035,7 @@ async function carregarSolicitacoes() {
         snapshot.forEach(doc => {
             docsProcessados++;
             const data = doc.data();
-            const item = { id: doc.id, ...data };
+            const item = { ...data, id: doc.id, status: normalizarStatusSolicitacao(data.status) };
             
             debugLog('[DEBUG] Processando documento:', {
                 id: doc.id,
@@ -5575,7 +5537,7 @@ function configurarListenerNotificacoes() {
         }, 2000); // Reduzido para 2 segundos para permitir notificações mais rápido
         
         // Listener para novas solicitações (SEM ORDERBY para evitar problemas de índice)
-        window.notificationUnsubscribe = window.db.collection('solicitacoes')
+        window.notificationUnsubscribe = consultarSolicitacoesDoPainel(usuarioAdmin)
             .onSnapshot((snapshot) => {
                 console.log('[NOTIFICATION] Snapshot recebido:', {
                     size: snapshot.size,
@@ -5751,16 +5713,16 @@ function exibirPopupNotificacao(solicitacao, dadosAcompanhante) {
                 <div style="font-size: 24px;">${emoji}</div>
                 <div>
                     <div style="font-weight: bold; font-size: 16px;">Nova Solicitação!</div>
-                    <div style="font-size: 14px; opacity: 0.9;">${tipoServico}</div>
+                    <div style="font-size: 14px; opacity: 0.9;">${escaparTextoSolicitacao(tipoServico)}</div>
                 </div>
                 <button onclick="this.parentElement.parentElement.remove()" 
                         style="margin-left: auto; background: rgba(255,255,255,0.2); border: none; color: white; 
                                padding: 4px 8px; border-radius: 4px; cursor: pointer;">✕</button>
             </div>
             <div style="font-size: 14px; line-height: 1.4;">
-                <strong>Quarto:</strong> ${dadosAcompanhante?.quarto || solicitacao.quarto || 'Não especificado'}<br>
-                <strong>Solicitante:</strong> ${dadosAcompanhante?.nome || solicitacao.usuarioNome || solicitacao.nome || 'Não informado'}<br>
-                <strong>Descrição:</strong> ${solicitacao.descricao || solicitacao.titulo || 'Nova solicitação de atendimento'}
+                <strong>Quarto:</strong> ${escaparTextoSolicitacao(dadosAcompanhante?.quarto || solicitacao.quarto || 'Não especificado')}<br>
+                <strong>Solicitante:</strong> ${escaparTextoSolicitacao(dadosAcompanhante?.nome || solicitacao.usuarioNome || solicitacao.nome || 'Não informado')}<br>
+                <strong>Descrição:</strong> ${escaparTextoSolicitacao(solicitacao.descricao || solicitacao.detalhes || solicitacao.observacoes || solicitacao.titulo || 'Nova solicitação de atendimento')}
             </div>
             <div style="margin-top: 12px; font-size: 12px; opacity: 0.8;">
                 ${new Date().toLocaleString('pt-BR')}
@@ -9032,15 +8994,15 @@ function renderizarCardsEquipe(equipes) {
                         const statusTexto = statusBase === 'finalizada' ? 'Atendimento Finalizado' : (solicitacaoEmPausa ? 'Pausa no atendimento' : statusBase);
                         
                             return `<div class="solicitacao-card ${apenasVisualizar ? 'visualizacao-apenas' : ''}" 
-                             data-id="${solicitacao.id}"
-                             data-numero-solicitacao="${solicitacao.numeroSolicitacao || ''}"
-                             data-solicitacao='${JSON.stringify(solicitacao).replace(/'/g, '&apos;')}' 
-                             data-equipe="${equipe}" 
+                             data-id="${escaparTextoSolicitacao(solicitacao.id)}"
+                             data-numero-solicitacao="${escaparTextoSolicitacao(solicitacao.numeroSolicitacao)}"
+                             data-solicitacao="${escaparTextoSolicitacao(JSON.stringify(solicitacao))}"
+                             data-equipe="${escaparTextoSolicitacao(equipe)}"
                              data-index="${index}" 
-                             data-status="${solicitacao.status || 'pendente'}"
+                             data-status="${escaparTextoSolicitacao(statusBase)}"
                              data-sla-pausa="${solicitacaoEmPausa ? 'true' : 'false'}"
-                             data-prioridade="${solicitacao.prioridade || 'normal'}"
-                             onclick="${podeInteragir ? `abrirSolicitacaoModal(${JSON.stringify(solicitacao).replace(/'/g, '&apos;')})` : `mostrarInfoVisualizacao('${solicitacao.id}')`}"
+                             data-prioridade="${escaparTextoSolicitacao(solicitacao.prioridade || 'normal')}"
+                             data-pode-interagir="${podeInteragir}"
                              style="${apenasVisualizar ? 'opacity: 0.8; cursor: help;' : 'cursor: pointer;'}">
                             
                             ${apenasVisualizar ? '<div class="badge-visualizacao">👀 Apenas Visualização</div>' : ''}
@@ -9048,8 +9010,8 @@ function renderizarCardsEquipe(equipes) {
                             <div class="card-header">
                                 <div class="card-order-info">
                                     <span class="card-order">#${index + 1}</span>
-                                    <span class="card-status status-${statusVisual}">
-                                        ${statusTexto}
+                                    <span class="card-status status-${escaparTextoSolicitacao(statusVisual)}">
+                                        ${escaparTextoSolicitacao(statusTexto)}
                                     </span>
                                 </div>
                                 <div class="card-actions">
@@ -9061,7 +9023,7 @@ function renderizarCardsEquipe(equipes) {
                             </div>
                             
                             <div class="card-title">
-                                ${(() => {
+                                ${escaparTextoSolicitacao((() => {
                                     // Priorizar titulo ou tipo, mas se não houver, usar o campo de descrição da equipe
                                     if (solicitacao.titulo) return solicitacao.titulo;
                                     if (solicitacao.tipo) return solicitacao.tipo;
@@ -9069,7 +9031,7 @@ function renderizarCardsEquipe(equipes) {
                                     if (solicitacao.detalhes) return solicitacao.detalhes;
                                     if (solicitacao.observacoes) return solicitacao.observacoes;
                                     return 'Solicitação sem título';
-                                })()}
+                                })())}
                             </div>
                             
                             <div class="card-details">
@@ -9078,7 +9040,7 @@ function renderizarCardsEquipe(equipes) {
                                     return `
                                         <div class="card-detail">
                                             <i class="fas fa-hashtag"></i>
-                                            <span>Nº ${numero}</span>
+                                            <span>Nº ${escaparTextoSolicitacao(numero)}</span>
                                         </div>
                                     `;
                                 })()}
@@ -9087,7 +9049,7 @@ function renderizarCardsEquipe(equipes) {
                                   (solicitacao.quartoAcompanhante || solicitacao.quarto) !== 'N/A' ? `
                                     <div class="card-detail">
                                         <i class="fas fa-bed"></i>
-                                        <span>Quarto ${solicitacao.quartoAcompanhante || solicitacao.quarto}</span>
+                                        <span>Quarto ${escaparTextoSolicitacao(solicitacao.quartoAcompanhante || solicitacao.quarto)}</span>
                                     </div>
                                 ` : ''}
                                 
@@ -9096,7 +9058,7 @@ function renderizarCardsEquipe(equipes) {
                                   (solicitacao.nomeAcompanhante || solicitacao.nome || solicitacao.usuarioNome) !== 'aguardando' ? `
                                     <div class="card-detail">
                                         <i class="fas fa-user"></i>
-                                        <span>${solicitacao.nomeAcompanhante || solicitacao.nome || solicitacao.usuarioNome}</span>
+                                        <span>${escaparTextoSolicitacao(solicitacao.nomeAcompanhante || solicitacao.nome || solicitacao.usuarioNome)}</span>
                                     </div>
                                 ` : ''}
                                 
@@ -9114,9 +9076,9 @@ function renderizarCardsEquipe(equipes) {
                                     return descricaoTexto ? `
                                         <div class="card-detail">
                                             <i class="fas fa-comment"></i>
-                                            <span>${descricaoTexto.length > 60 ? 
-                                                descricaoTexto.substring(0, 60) + '...' : 
-                                                descricaoTexto}</span>
+                                            <span>${escaparTextoSolicitacao(descricaoTexto.length > 60 ?
+                                                descricaoTexto.substring(0, 60) + '...' :
+                                                descricaoTexto)}</span>
                                         </div>
                                     ` : '';
                                 })()}
@@ -9580,27 +9542,26 @@ function preencherDetalhesModal(solicitacao, dadosAcompanhante) {
                     <i class="fas fa-${info.icone}" style="color: ${info.cor}; margin-right: 8px; font-size: 18px;"></i>
                     <span style="font-weight: 600; color: ${info.cor}; font-size: 16px;">${info.texto}</span>
                 </div>
-                <div style="font-size: 18px; font-weight: 600; color: #374151;">${(() => {
+                <div style="font-size: 18px; font-weight: 600; color: #374151;">${escaparTextoSolicitacao((() => {
                     if (solicitacao.titulo) return solicitacao.titulo;
                     if (solicitacao.tipo) return solicitacao.tipo;
                     if (solicitacao.descricao) return solicitacao.descricao;
                     if (solicitacao.detalhes) return solicitacao.detalhes;
                     if (solicitacao.observacoes) return solicitacao.observacoes;
                     return 'Solicitação';
-                })()}</div>
+                })())}</div>
             </div>
-            <!-- ID oculto: ${solicitacao.id || 'N/A'} -->
-            <div><strong>Equipe:</strong> ${solicitacao.equipe || 'N/A'}</div>
-            <div><strong>Descrição:</strong> ${(() => {
+            <div><strong>Equipe:</strong> ${escaparTextoSolicitacao(solicitacao.equipe || 'N/A')}</div>
+            <div><strong>Descrição:</strong> ${escaparTextoSolicitacao((() => {
                 if (solicitacao.descricao) return solicitacao.descricao;
                 if (solicitacao.detalhes) return solicitacao.detalhes;
                 if (solicitacao.observacoes) return solicitacao.observacoes;
                 return 'N/A';
-            })()}</div>
-            <div><strong>Quarto:</strong> ${dadosAcompanhante?.quarto || solicitacao.quarto || 'N/A'}</div>
-            <div><strong>Solicitante:</strong> ${dadosAcompanhante?.nome || solicitacao.usuarioNome || solicitacao.nome || 'N/A'}</div>
-            ${solicitacao.responsavel ? `<div><strong>Responsável:</strong> ${solicitacao.responsavel}</div>` : ''}
-            ${solicitacao.solucao ? `<div><strong>Solução:</strong> ${solicitacao.solucao}</div>` : ''}
+            })())}</div>
+            <div><strong>Quarto:</strong> ${escaparTextoSolicitacao(dadosAcompanhante?.quarto || solicitacao.quarto || 'N/A')}</div>
+            <div><strong>Solicitante:</strong> ${escaparTextoSolicitacao(dadosAcompanhante?.nome || solicitacao.usuarioNome || solicitacao.nome || 'N/A')}</div>
+            ${solicitacao.responsavel ? `<div><strong>Responsável:</strong> ${escaparTextoSolicitacao(solicitacao.responsavel)}</div>` : ''}
+            ${solicitacao.solucao ? `<div><strong>Solução:</strong> ${escaparTextoSolicitacao(solicitacao.solucao)}</div>` : ''}
             ${gerarSecaoEvidencias(solicitacao)}
             ${metricas}
             ${gerarHTMLStatusPausa(solicitacao)}
@@ -9624,10 +9585,12 @@ function preencherDetalhesModal(solicitacao, dadosAcompanhante) {
         // Criar botões apenas se usuário tem permissão e solicitação não está finalizada
         if (acoesEl && podeAlterar && solicitacao.status !== 'finalizada') {
             let botoesHTML = '<h4 style="margin-bottom: 12px; color: #374151;">Ações da Equipe:</h4><div style="display: flex; gap: 8px; flex-wrap: wrap;">';
+            const idArgumento = escaparTextoSolicitacao(JSON.stringify(solicitacao.id));
+            const equipeArgumento = escaparTextoSolicitacao(JSON.stringify(solicitacao.equipe));
             
             if (solicitacao.status === 'pendente') {
                 botoesHTML += `
-                    <button onclick="alterarStatusSolicitacao('${solicitacao.id}', 'em-andamento')" 
+                    <button onclick="alterarStatusSolicitacao(${idArgumento}, 'em-andamento')"
                             style="background: #d97706; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer;">
                         <i class="fas fa-play" style="margin-right: 4px;"></i>Iniciar Atendimento
                     </button>`;
@@ -9637,13 +9600,13 @@ function preencherDetalhesModal(solicitacao, dadosAcompanhante) {
                 // Botões de SLA
                 if (solicitacao.slaEmPausa) {
                     botoesHTML += `
-                        <button onclick="executarRetomarSLA('${solicitacao.id}')" 
+                        <button onclick="executarRetomarSLA(${idArgumento})"
                                 style="background: #0891b2; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer;">
                             <i class="fas fa-play" style="margin-right: 4px;"></i>Retomar SLA
                         </button>`;
                 } else {
                     botoesHTML += `
-                        <button onclick="abrirModalPausarSLA('${solicitacao.id}', '${solicitacao.equipe}')" 
+                        <button onclick="abrirModalPausarSLA(${idArgumento}, ${equipeArgumento})"
                                 style="background: #f59e0b; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer;">
                             <i class="fas fa-pause-circle" style="margin-right: 4px;"></i>Pausar SLA
                         </button>`;
@@ -9652,13 +9615,13 @@ function preencherDetalhesModal(solicitacao, dadosAcompanhante) {
             
             if (solicitacao.status === 'pendente' || solicitacao.status === 'em-andamento') {
                 botoesHTML += `
-                    <button onclick="finalizarSolicitacao('${solicitacao.id}')" 
+                    <button onclick="finalizarSolicitacao(${idArgumento})"
                             style="background: #059669; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer;">
                         <i class="fas fa-check" style="margin-right: 4px;"></i>Finalizar
                     </button>`;
 
                 botoesHTML += `
-                    <button onclick="cancelarSolicitacao('${solicitacao.id}')" 
+                    <button onclick="cancelarSolicitacao(${idArgumento})"
                             style="background: #6b7280; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer;">
                         <i class="fas fa-ban" style="margin-right: 4px;"></i>Cancelar
                     </button>`;
@@ -9713,9 +9676,13 @@ function adicionarEventosSolicitacoes() {
             }
             
             try {
-                const solicitacao = JSON.parse(card.dataset.solicitacao.replace(/&apos;/g, "'"));
+                const solicitacao = JSON.parse(card.dataset.solicitacao);
                 debugLog('[DEBUG] Abrindo modal para solicitação:', solicitacao.id);
-                abrirSolicitacaoModal(solicitacao);
+                if (card.dataset.podeInteragir === 'false') {
+                    mostrarInfoVisualizacao(solicitacao.id);
+                } else {
+                    abrirSolicitacaoModal(solicitacao);
+                }
             } catch (error) {
                 console.error('[ERRO] Falha ao parsear dados da solicitação:', error);
                 showToast('Erro', 'Erro ao carregar dados da solicitação', 'error');
