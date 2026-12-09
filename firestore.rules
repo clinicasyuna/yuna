@@ -8,76 +8,92 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function adminDoc() {
-      return get(/databases/$(database)/documents/usuarios_admin/$(request.auth.uid));
+    function isSelf(userId) {
+      return isSignedIn() && request.auth.uid == userId;
     }
 
-    function equipeDoc() {
-      return get(/databases/$(database)/documents/usuarios_equipe/$(request.auth.uid));
+    function tokenEmail() {
+      return request.auth.token.get('email', '');
     }
 
-    function acompanhanteDoc() {
-      return get(/databases/$(database)/documents/usuarios_acompanhantes/$(request.auth.uid));
+    function adminAtivo() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/usuarios_admin/$(request.auth.uid))
+        && get(/databases/$(database)/documents/usuarios_admin/$(request.auth.uid)).data.get('ativo', false) == true;
     }
 
-    function isActive(doc) {
-      return doc.exists && doc.data.ativo == true;
+    function adminRole() {
+      return get(/databases/$(database)/documents/usuarios_admin/$(request.auth.uid)).data.get('role', '');
     }
 
     function isSuperAdmin() {
-      return isSignedIn() && isActive(adminDoc()) && adminDoc().data.role == 'super_admin';
+      return adminAtivo() && adminRole() == 'super_admin';
     }
 
     function isAdmin() {
-      return isSignedIn() && isActive(adminDoc()) &&
-             (adminDoc().data.role == 'admin' || adminDoc().data.role == 'super_admin');
+      return adminAtivo() && adminRole() in ['admin', 'super_admin'];
     }
 
     function isEquipe() {
-      return isSignedIn() && isActive(equipeDoc());
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/usuarios_equipe/$(request.auth.uid))
+        && get(/databases/$(database)/documents/usuarios_equipe/$(request.auth.uid)).data.get('ativo', false) == true;
     }
 
     function userEquipe() {
-      return isEquipe() ? (equipeDoc().data.equipe != null ? equipeDoc().data.equipe : equipeDoc().data.departamento) : null;
+      let dados = get(/databases/$(database)/documents/usuarios_equipe/$(request.auth.uid)).data;
+      return dados.get('equipe', null) != null ? dados.get('equipe', null) : dados.get('departamento', null);
     }
 
-    function isAcompanhante() {
-      return isSignedIn() && isActive(acompanhanteDoc());
+    // A equipe de higienização cadastra e remove acompanhantes no painel
+    function isHigienizacao() {
+      return isEquipe() && userEquipe() == 'higienizacao';
     }
 
-    function isOwner(uidField) {
-      return isSignedIn() && uidField == request.auth.uid;
+    function isStaff() {
+      return isAdmin() || isEquipe();
     }
 
     // ===== Usuários administradores =====
     match /usuarios_admin/{userId} {
-      allow read: if isAdmin();
+      allow read: if isSelf(userId) || isAdmin();
       allow create, update, delete: if isSuperAdmin();
     }
 
     // ===== Usuários de equipe =====
+    // As equipes leem o cadastro umas das outras: o painel confere e-mails duplicados
+    // quando a higienização cadastra um acompanhante.
     match /usuarios_equipe/{userId} {
-      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
-      allow create, update: if isSuperAdmin() || isAdmin();
+      allow read: if isSelf(userId)
+        || (isSignedIn() && tokenEmail() != '' && resource.data.email == tokenEmail())
+        || isStaff();
+      allow create, update: if isAdmin();
       allow delete: if isSuperAdmin();
     }
 
     // ===== Usuários acompanhantes =====
+    // O pré-cadastro feito pelo painel usa um ID próprio; o acompanhante é reconhecido
+    // pelo campo uid ou pelo e-mail da conta, não só pelo ID do documento.
     match /usuarios_acompanhantes/{userId} {
-      allow read: if isAdmin()
-        || (isSignedIn() && request.auth.uid == userId)
-        || (isSignedIn() && resource.data.preCadastro == true && resource.data.email == request.auth.token.email);
-      allow create: if isSignedIn() && request.auth.uid == userId; // auto-cadastro
-      allow update: if isAdmin()
-        || (isSignedIn() && request.auth.uid == userId)
+      allow read: if isSelf(userId)
+        || (isSignedIn() && resource.data.uid == request.auth.uid)
+        || (isSignedIn() && tokenEmail() != '' && resource.data.email == tokenEmail())
+        || isStaff();
+
+      allow create: if isSelf(userId) || isAdmin() || isHigienizacao();
+
+      allow update: if isSelf(userId)
         || (
           isSignedIn()
-          && resource.data.preCadastro == true
-          && resource.data.email == request.auth.token.email
-          && request.resource.data.uid == request.auth.uid
-          && request.resource.data.preCadastro == false
-        );
-      allow delete: if isSuperAdmin();
+          && (resource.data.get('uid', '') == request.auth.uid
+              || (tokenEmail() != '' && resource.data.get('email', '') == tokenEmail()))
+          && request.resource.data.get('uid', '') == request.auth.uid
+          && request.resource.data.get('email', '') == resource.data.get('email', '')
+        )
+        || isAdmin()
+        || isHigienizacao();
+
+      allow delete: if isAdmin() || isHigienizacao();
     }
 
     // ===== Equipes (criadas no painel administrativo) =====
@@ -94,30 +110,34 @@ service cloud.firestore {
 
     // ===== Solicitações =====
     match /solicitacoes/{solicitacaoId} {
-      function solicitacaoEquipe() {
-        return resource.exists ? resource.data.equipe : request.resource.data.equipe;
+      // Solicitações antigas usam userId; as atuais gravam usuarioId e userId
+      function ehDono(dados) {
+        return isSignedIn() && (dados.usuarioId == request.auth.uid || dados.userId == request.auth.uid);
       }
 
-      function solicitacaoUsuario() {
-        return resource.exists ? resource.data.usuarioId : request.resource.data.usuarioId;
+      function statusFinalizado(status) {
+        return status in ['finalizada', 'finalizado', 'concluido', 'concluído'];
       }
 
-      allow read: if isAdmin()
-        || (isEquipe() && solicitacaoEquipe() == userEquipe())
-        || (isAcompanhante() && solicitacaoUsuario() == request.auth.uid);
+      allow read: if ehDono(resource.data)
+        || isAdmin()
+        || (isEquipe() && resource.data.equipe == userEquipe());
 
-      allow create: if isAdmin()
-        || (isEquipe() && request.resource.data.equipe == userEquipe())
-        || (isAcompanhante() && request.resource.data.usuarioId == request.auth.uid);
+      allow create: if (isSignedIn() && request.resource.data.usuarioId == request.auth.uid)
+        || isAdmin()
+        || (isEquipe() && request.resource.data.equipe == userEquipe());
 
+      // O dono só registra a própria avaliação; não muda equipe, dono nem andamento
       allow update: if isAdmin()
-        || (isEquipe() && solicitacaoEquipe() == userEquipe())
+        || (isEquipe() && resource.data.equipe == userEquipe())
         || (
-          isAcompanhante()
-          && solicitacaoUsuario() == request.auth.uid
-          && request.resource.data.usuarioId == request.auth.uid
-          && request.resource.data.equipe == resource.data.equipe
-          && request.resource.data.status == resource.data.status
+          ehDono(resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['avaliada', 'avaliadoEm', 'notaAvaliacao', 'recomendacao', 'status'])
+          && (
+            request.resource.data.status == resource.data.status
+            || (statusFinalizado(resource.data.status) && request.resource.data.status == 'finalizada')
+          )
         );
 
       allow delete: if isSuperAdmin();
@@ -125,33 +145,59 @@ service cloud.firestore {
 
     // ===== Avaliações de satisfação =====
     match /avaliacoes_satisfacao/{avaliacaoId} {
-      allow read: if isAdmin() || (isAcompanhante() && resource.data.usuarioId == request.auth.uid);
-      allow create: if isAdmin() || (isAcompanhante() && request.resource.data.usuarioId == request.auth.uid);
-      allow update: if isAdmin() || (isAcompanhante() && resource.data.usuarioId == request.auth.uid);
+      allow read: if (isSignedIn() && resource.data.usuarioId == request.auth.uid) || isAdmin();
+      allow create: if (isSignedIn() && request.resource.data.get('usuarioId', '') == request.auth.uid) || isStaff();
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && resource.data.get('usuarioId', '') == request.auth.uid
+          && request.resource.data.get('usuarioId', '') == request.auth.uid
+        );
       allow delete: if isSuperAdmin();
     }
 
     // ===== Quartos ocupados =====
     match /quartos_ocupados/{quartoId} {
-      allow read: if isAdmin() || isEquipe() || (isAcompanhante() && resource.data.acompanhanteId == request.auth.uid);
+      function ehDoUsuario(dados) {
+        return dados.get('acompanhanteId', '') == request.auth.uid
+          || dados.get('usuarioId', '') == request.auth.uid;
+      }
 
-      allow create: if isAdmin()
-        || isEquipe()
-        || (isAcompanhante() && request.resource.data.acompanhanteId == request.auth.uid);
+      function emailDoUsuario(dados) {
+        return tokenEmail() != ''
+          && (dados.get('acompanhanteEmail', '') == tokenEmail() || dados.get('email', '') == tokenEmail());
+      }
 
-      allow update: if isAdmin()
-        || isEquipe()
-        || (isAcompanhante() && resource.data.acompanhanteId == request.auth.uid && request.resource.data.acompanhanteId == request.auth.uid)
+      // O portal confere se o quarto está livre quando o acompanhante troca de quarto no perfil
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && (ehDoUsuario(request.resource.data) || isAdmin() || isHigienizacao());
+
+      allow update: if isSignedIn() && (
+        isAdmin()
+        || isHigienizacao()
+        // dono libera ou atualiza o próprio quarto, sem trocar o ocupante
         || (
-          isSignedIn()
-          && request.resource.data.acompanhanteId == request.auth.uid
-          && (
-            (resource.data.acompanhanteEmail != null && resource.data.acompanhanteEmail == request.auth.token.email)
-            || (resource.data.email != null && resource.data.email == request.auth.token.email)
-          )
-        );
+          ehDoUsuario(resource.data)
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['acompanhanteId', 'usuarioId'])
+        )
+        // ativação do pré-cadastro: o acompanhante assume o quarto reservado para o e-mail dele
+        || (
+          emailDoUsuario(resource.data)
+          && request.resource.data.get('acompanhanteId', '') == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['acompanhanteId'])
+        )
+      );
 
-      allow delete: if isSuperAdmin();
+      allow delete: if isAdmin() || isHigienizacao();
+    }
+
+    // ===== Histórico de alterações de perfil (portal) =====
+    match /historico_perfil/{historicoId} {
+      allow read: if isAdmin();
+      allow create: if isSignedIn() && request.resource.data.usuarioId == request.auth.uid;
+      allow update, delete: if false;
     }
 
     // ===== Logs de auditoria =====
@@ -166,35 +212,47 @@ service cloud.firestore {
       allow update, delete: if false; // imutável
     }
 
-    // ===== NOVO: Sistema de Auditoria v2.0 =====
-    
-    // Logs de auditoria - apenas admins podem ler, todos autenticados podem escrever
     match /audit_logs/{logId} {
-      allow read: if isAdmin(); // Apenas admins leem
-      allow create: if isSignedIn(); // Qualquer usuário autenticado pode criar log de suas ações
-      allow update, delete: if false; // Logs são imutáveis
-    }
-    
-    // Usuários online - controle de presença
-    match /usuarios_online/{userId} {
-      allow read: if isAdmin(); // Apenas admins veem quem está online
-      allow write: if isSignedIn() && userId == request.auth.uid; // Usuário só atualiza próprio status
-      allow delete: if isSignedIn() && userId == request.auth.uid; // Usuário só remove próprio status
+      allow read: if isAdmin();
+      allow create: if isSignedIn();
+      allow update, delete: if false; // imutável
     }
 
-    // Tokens de push do painel admin/equipe
+    // ===== Presença =====
+    match /usuarios_online/{userId} {
+      allow read: if isAdmin();
+      allow write: if isSelf(userId);
+    }
+
+    // ===== Tokens de push do painel admin/equipe =====
     match /admin_push_tokens/{tokenId} {
       allow read: if isAdmin();
-      allow create: if (isAdmin() || isEquipe())
+      allow create: if isStaff()
         && request.resource.data.userId == request.auth.uid;
-      allow update: if (isAdmin() || isEquipe())
+      allow update: if isStaff()
         && resource.data.userId == request.auth.uid
         && request.resource.data.userId == request.auth.uid;
-      allow delete: if (isAdmin() || isEquipe())
+      allow delete: if isStaff()
         && resource.data.userId == request.auth.uid;
     }
 
-    // Locks para evitar notificação duplicada de SLA
+    // ===== Tokens de push do portal de acompanhantes =====
+    match /acompanhantes_push_tokens/{tokenId} {
+      allow read, delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+    }
+
+    // ===== Eventos de uso do portal =====
+    match /analytics_events/{eventId} {
+      allow read: if isAdmin();
+      allow create: if isSignedIn();
+      allow update, delete: if false;
+    }
+
+    // Locks para evitar notificação duplicada de SLA (gravados só pelo servidor)
     match /sla_notification_locks/{lockId} {
       allow read: if isAdmin();
       allow create, update, delete: if false;
@@ -202,8 +260,8 @@ service cloud.firestore {
 
     // ===== Contadores de solicitação (número sequencial atômico) =====
     match /contadores_solicitacao/{dataKey} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn(); // Transação atômica no cliente; criação/incremento livre para autenticados
+      allow read, create, update: if isSignedIn();
+      allow delete: if isSuperAdmin();
     }
   }
 }
