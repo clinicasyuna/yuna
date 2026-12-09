@@ -1798,7 +1798,7 @@
                     <strong>Horário de atendimento das equipes:</strong> segunda a sexta-feira, em horário comercial (08:00 às 17:00).
                 </div>
                 
-                <div class="services-grid">
+                <div class="services-grid" id="services-grid">
                     <div class="service-card manutencao" onclick="abrirSolicitacao('manutencao')">
                         <div class="icon">🔧</div>
                         <h3>Manutenção</h3>
@@ -2446,6 +2446,63 @@
         let solicitacaoWizardStep = 1;
         let solicitacaoWizardDados = {};
 
+        // Equipes personalizadas, criadas no painel administrativo (coleção "equipes")
+        const EQUIPES_PADRAO_PORTAL = ['manutencao', 'higienizacao', 'hotelaria'];
+        const EMOJIS_EQUIPES_PORTAL = ['👥', '🍽️', '🛎️', '🚚', '💻', '🩺', '🛡️', '🔩', '🧴', '📋'];
+        let equipesPersonalizadas = [];
+
+        function obterEquipePersonalizada(id) {
+            return equipesPersonalizadas.find(equipe => equipe.id === id) || null;
+        }
+
+        function renderizarCardsEquipesPersonalizadas() {
+            const grid = document.getElementById('services-grid');
+            if (!grid) return;
+
+            grid.querySelectorAll('[data-equipe-personalizada]').forEach(card => card.remove());
+            equipesPersonalizadas.forEach(equipe => {
+                const card = document.createElement('div');
+                card.className = 'service-card';
+                card.dataset.equipePersonalizada = equipe.id;
+                card.onclick = () => abrirSolicitacao(equipe.id);
+
+                const icone = document.createElement('div');
+                icone.className = 'icon';
+                icone.textContent = equipe.emoji;
+                const titulo = document.createElement('h3');
+                titulo.textContent = equipe.nome;
+                const descricao = document.createElement('p');
+                descricao.textContent = `Solicitações para a equipe de ${equipe.nome}`;
+
+                card.append(icone, titulo, descricao);
+                grid.appendChild(card);
+            });
+        }
+
+        async function carregarEquipesPersonalizadas() {
+            try {
+                const snapshot = await window.db.collection('equipes').get();
+                const lista = [];
+                snapshot.forEach(doc => {
+                    const dados = doc.data() || {};
+                    const nome = String(dados.nome || '').replace(/[<>"'`&\\]/g, '').trim().slice(0, 40);
+                    if (!/^[a-z0-9]{2,30}$/.test(doc.id) || EQUIPES_PADRAO_PORTAL.includes(doc.id)) return;
+                    if (dados.ativo === false || nome.length < 2) return;
+                    lista.push({
+                        id: doc.id,
+                        nome,
+                        emoji: EMOJIS_EQUIPES_PORTAL.includes(dados.emoji) ? dados.emoji : '👥'
+                    });
+                });
+                lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+                equipesPersonalizadas = lista;
+            } catch (error) {
+                // Sem as equipes personalizadas o portal segue com as três equipes padrão
+                console.warn('[EQUIPES] Não foi possível carregar equipes personalizadas:', error?.code || error?.message);
+            }
+            renderizarCardsEquipesPersonalizadas();
+        }
+
         // Monitorar estado de autenticação
         firebase.auth().onAuthStateChanged(async (user) => {
             currentUser = user;
@@ -2455,6 +2512,7 @@
                    await atualizarResumoSolicitacoes(user.uid);
                 iniciarListenerSatisfacao(user.uid);
                 showMainSection();
+                carregarEquipesPersonalizadas();
                 
                 // Inicializar sistema de timeout de sessão
                 initializeSessionTimeout();
@@ -2520,6 +2578,8 @@
                 console.log('[PWA] ✅ Todos os módulos PWA inicializados (Phase 4 - Analytics ativo)');
             } else {
                 console.warn('👤 Usuário não logado (onAuthStateChanged)');
+                equipesPersonalizadas = [];
+                renderizarCardsEquipesPersonalizadas();
                 showAuthSection();
             }
         });
@@ -2787,7 +2847,9 @@
                         const statusInfo = sol.slaEmPausa 
                             ? { texto: '⏸️ SLA em Pausa', cor: '#8b5cf6' } 
                             : getStatusInfo(sol.status);
-                        const tipoIcon = getTipoIcon(sol.tipo || sol.equipe);
+                        const equipePersonalizada = obterEquipePersonalizada(sol.equipe);
+                        const tipoIcon = equipePersonalizada ? equipePersonalizada.emoji : getTipoIcon(sol.tipo || sol.equipe);
+                        const tituloServico = equipePersonalizada ? equipePersonalizada.nome : (sol.tipo || sol.equipe || 'Serviço');
                         const numeroSolicitacao = sol.numeroSolicitacao || `DOC-${String(sol.id || '').slice(-6).toUpperCase()}`;
                         const descricao = sol.descricao || sol.detalhes || sol.observacoes;
                         
@@ -2798,7 +2860,7 @@
                                         <span style="font-size: 24px;">${tipoIcon}</span>
                                         <div>
                                             <h4 style="margin: 0; color: #374151; font-size: 16px; font-weight: 600;">
-                                                ${escaparTextoSolicitacao(sol.tipo || sol.equipe || 'Serviço')} - ${escaparTextoSolicitacao(sol.prioridade || 'normal')}
+                                                ${escaparTextoSolicitacao(tituloServico)} - ${escaparTextoSolicitacao(sol.prioridade || 'normal')}
                                             </h4>
                                         </div>
                                     </div>
@@ -2914,7 +2976,7 @@
                 hotelaria: 'Hotelaria'
             };
 
-            return equipeMap[equipe] || equipe;
+            return equipeMap[equipe] || obterEquipePersonalizada(equipe)?.nome || equipe;
         }
 
         function getSolicitacaoResumo(dadosSolicitacao) {
@@ -3821,6 +3883,7 @@
                         ${renderizarOpcaoServico('manutencao', '🔧 Manutenção', 'Problemas elétricos, hidráulicos e equipamentos', equipe)}
                         ${renderizarOpcaoServico('higienizacao', '🧽 Higienização', 'Limpeza, desinfecção e organização do quarto', equipe)}
                         ${renderizarOpcaoServico('hotelaria', '🏨 Hotelaria', 'Roupas de cama, toalhas e amenidades', equipe)}
+                        ${equipesPersonalizadas.map(item => renderizarOpcaoServico(item.id, `${item.emoji} ${escaparTextoSolicitacao(item.nome)}`, `Solicitações para a equipe de ${escaparTextoSolicitacao(item.nome)}`, equipe)).join('')}
                     </div>
                 `;
             }
@@ -3876,6 +3939,18 @@
                     <input type="hidden" id="horario-selecionado" value="${solicitacaoWizardDados.horarioPreferencial || ''}" required>
                 </div>
             `;
+
+            const equipePersonalizada = obterEquipePersonalizada(equipe);
+            if (equipePersonalizada) {
+                return `
+                    <div class="wizard-step-title">Detalhes da solicitação de ${escaparTextoSolicitacao(equipePersonalizada.nome)}</div>
+                    <div class="form-group">
+                        <label class="form-label">Descrição da Solicitação</label>
+                        <textarea id="descricao-personalizada" class="form-input" rows="3" placeholder="Descreva o que você precisa..." required>${escaparTextoSolicitacao(solicitacaoWizardDados.descricao || '')}</textarea>
+                    </div>
+                    ${camposComuns}
+                `;
+            }
 
             if (equipe === 'manutencao') {
                 return `
@@ -3940,6 +4015,8 @@
         }
 
         function obterNomesServicoPorChave(equipe) {
+            const equipePersonalizada = obterEquipePersonalizada(equipe);
+            if (equipePersonalizada) return escaparTextoSolicitacao(equipePersonalizada.nome);
             if (equipe === 'manutencao') return 'Manutenção';
             if (equipe === 'higienizacao') return 'Higienização';
             return 'Hotelaria';
@@ -4036,6 +4113,17 @@
             solicitacaoWizardDados.prioridade = prioridade;
             solicitacaoWizardDados.horarioPreferencial = horarioSelecionado;
 
+            if (obterEquipePersonalizada(equipeSelecionada)) {
+                const descricao = document.getElementById('descricao-personalizada')?.value?.trim() || '';
+                if (!descricao) {
+                    showToast('Erro', 'Descreva a sua solicitação!', 'error');
+                    return false;
+                }
+                solicitacaoWizardDados.tipo = 'geral';
+                solicitacaoWizardDados.descricao = descricao;
+                return true;
+            }
+
             if (equipeSelecionada === 'manutencao') {
                 const tipo = document.getElementById('tipo-manutencao')?.value || '';
                 const descricao = document.getElementById('descricao-problema')?.value?.trim() || '';
@@ -4110,6 +4198,11 @@
                 case 'hotelaria':
                     horarios = ['08:00', '09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00'];
                     break;
+                default:
+                    if (obterEquipePersonalizada(equipe)) {
+                        horarios = ['08:00', '09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00'];
+                    }
+                    break;
             }
             
             horariosContainer.innerHTML = '';
@@ -4183,7 +4276,7 @@
 
             // Padronizar equipe (minúsculo, sem acento)
             const equipePadronizada = equipeSelecionada.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
-            const equipesValidas = ['manutencao', 'higienizacao', 'hotelaria'];
+            const equipesValidas = [...EQUIPES_PADRAO_PORTAL, ...equipesPersonalizadas.map(equipe => equipe.id)];
             if (!equipesValidas.includes(equipePadronizada)) {
                 showToast('Erro', 'Equipe selecionada inválida!', 'error');
                 console.error('[ENVIAR SOLICITACAO] Equipe inválida:', equipePadronizada);
@@ -4357,6 +4450,22 @@
                             ...dadosSolicitacao,
                             tipo: tipoHotelaria,
                             detalhes: detalhesHotelaria
+                        };
+                        break;
+
+                    default:
+                        const descricaoPersonalizadaInput = document.getElementById('descricao-personalizada');
+                        const descricaoPersonalizada = (descricaoPersonalizadaInput?.value ?? solicitacaoWizardDados.descricao ?? '').trim();
+
+                        if (!descricaoPersonalizada) {
+                            showToast('Erro', 'Descreva a sua solicitação!', 'error');
+                            return;
+                        }
+
+                        dadosSolicitacao = {
+                            ...dadosSolicitacao,
+                            tipo: 'geral',
+                            descricao: descricaoPersonalizada
                         };
                         break;
                 }

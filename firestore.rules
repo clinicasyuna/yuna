@@ -80,6 +80,18 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
+    // ===== Equipes (criadas no painel administrativo) =====
+    match /equipes/{equipeId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin()
+        && equipeId.matches('^[a-z0-9]{2,30}$')
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() >= 2
+        && request.resource.data.nome.size() <= 40;
+      allow update: if isAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
     // ===== Solicitações =====
     match /solicitacoes/{solicitacaoId} {
       function solicitacaoEquipe() {

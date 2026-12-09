@@ -132,7 +132,8 @@ O sistema é um **Progressive Web App** que pode ser instalado:
 - [Manual do Usuário](MANUAL_USUARIO.md) - Guia completo de utilização
 
 ### 👥 Informações do Projeto
-- **Desenvolvedor:** Samuel Lacerda
+- **Desenvolvedor:** Samuel dos Reis Lacerda Junior
+- **Direitos autorais:** © 2024-2026 Samuel dos Reis Lacerda Junior — licenciado para Clínicas YUNA (veja [COPYRIGHT.md](COPYRIGHT.md))
 - **GitHub Organization:** [clinicasyuna](https://github.com/clinicasyuna)
 - **Repositório:** [yuna](https://github.com/clinicasyuna/yuna)
 

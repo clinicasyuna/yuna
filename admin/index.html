@@ -6,7 +6,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <meta name="cache-version" content="20261208-login-002">
+    <meta name="cache-version" content="20261209-equipes-001">
     <title>Yuna Solicite - Painel Administrativo</title>
     <link rel="icon" type="image/x-icon" href="../favicon.ico">
     
@@ -273,7 +273,7 @@
     <script>
         (function() {
             try {
-                const EXPECTED = '20261208-login-002';
+                const EXPECTED = '20261209-equipes-001';
                 const meta = document.querySelector('meta[name="cache-version"]');
                 const pageVersion = meta ? meta.getAttribute('content') : '';
                 const alreadyForced = sessionStorage.getItem('yuna:forcedReload') === '1';
@@ -309,7 +309,7 @@
     </script>
     
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="admin-panel-styles.css?v=20260727-004">
+    <link rel="stylesheet" href="admin-panel-styles.css?v=20261209-001">
     <link rel="stylesheet" href="solicitacoes-cards.css?v=20260505-001">
     <link rel="stylesheet" href="cache-cleanup.css?v=20260505-001">
     <link rel="stylesheet" href="dashboard-visual-refresh.css?v=20261208-001">
@@ -429,6 +429,9 @@
                         <div class="dropdown-content" id="dropdown-menu-content">
                             <button id="btn-novo-usuario" class="dropdown-item btn-hide">
                                 <i class="fas fa-user-plus"></i> Criar Usuário
+                            </button>
+                            <button id="btn-nova-equipe" class="dropdown-item btn-hide" title="Criar nova equipe">
+                                <i class="fas fa-users"></i> Criar Equipe
                             </button>
                             <button id="manage-users-btn" class="dropdown-item btn-hide">
                                 <i class="fas fa-users-cog"></i> Gerenciar Usuários
@@ -870,6 +873,31 @@
         </div>
     </div>
 
+    <!-- Modal de Criação de Equipe -->
+    <div id="modal-nova-equipe" class="modal hidden">
+        <div class="modal-content modal-novo-usuario-content">
+            <h2 class="modal-novo-usuario-title">Criar Nova Equipe</h2>
+            <form id="form-nova-equipe">
+                <div class="form-group">
+                    <label for="equipe-nome">Nome da Equipe</label>
+                    <input type="text" id="equipe-nome" class="form-input" required maxlength="40" placeholder="Ex: Nutrição" autocomplete="off" title="Nome da equipe">
+                </div>
+                <div class="form-group">
+                    <label for="equipe-icone">Ícone</label>
+                    <select id="equipe-icone" class="form-input" title="Ícone da equipe"></select>
+                </div>
+                <div class="form-group">
+                    <label for="equipe-sla">SLA de atendimento (minutos)</label>
+                    <input type="number" id="equipe-sla" class="form-input" min="15" max="4320" step="1" value="240" required title="Tempo limite de atendimento em minutos">
+                </div>
+                <div class="modal-novo-usuario-btns">
+                    <button type="button" id="btn-cancelar-nova-equipe" class="btn btn-cancelar-novo-usuario">Cancelar</button>
+                    <button type="submit" class="btn btn-criar-novo-usuario">Criar Equipe</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- Modal de Gerenciamento de Usuários -->
     <div id="manage-users-modal" class="modal hidden">
 <!-- Modal de Gerenciamento de Usuários sempre presente para admins -->
@@ -1016,6 +1044,15 @@
         <div class="modal-content modal-generico-content"></div>
     </div>
 
+    <!-- Direitos autorais -->
+    <footer id="copyright-footer" class="copyright-footer">
+        <p>© 2024-2026 <strong>Samuel dos Reis Lacerda Junior</strong> · Licenciado para <strong>Clínicas YUNA</strong> · Desenvolvedor: <strong>Samuel dos Reis Lacerda Junior</strong></p>
+    </footer>
+    <script>
+        // A seção de relatórios não é fechada acima; sem isto o rodapé herdaria o display:none dela
+        document.body.appendChild(document.getElementById('copyright-footer'));
+    </script>
+
     <!-- Scripts no final do body para garantir carregamento correto -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -1028,7 +1065,7 @@
     <!-- NOVOS ARQUIVOS DE SEGURANÇA E VALIDAÇÃO (Fase 4) -->
     <script src="debug-config.js?v=20260114-1500"></script>
     <script src="login-rate-limit.js?v=20260114-1500"></script>
-    <script src="validation-helpers.js?v=20260114-1500"></script>
+    <script src="validation-helpers.js?v=20261209-001"></script>
     <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
     <script>
         (function(){
@@ -1054,7 +1091,7 @@
     <script src="query-helper.js?v=20260108-001"></script>
     
     <!-- Sistema de Pausa TMA/TME/SLA (Horário 07:00-19:00) -->
-    <script src="TMA_TME_SLA_BUSINESS_HOURS.js?v=20260113-001"></script>
+    <script src="TMA_TME_SLA_BUSINESS_HOURS.js?v=20261209-001"></script>
     
     <!-- Sistema de Pausa de SLA com histórico -->
     <script src="sla-pause-system.js?v=20260508-002"></script>
@@ -1063,10 +1100,11 @@
     <!-- <script src="audit-system.js?v=20260114-001"></script> -->
     
     <!-- Script principal DEVE vir ANTES das permissões -->
-    <script src="admin-panel.js?v=20261208-login-002"></script>
+    <script src="admin-panel.js?v=20261209-equipes-001"></script>
     
     <!-- Script de permissões após principal -->
     <script src="admin-permissions.js?v=20261208-solicitacoes-001"></script>
+    <script src="equipes-dinamicas.js?v=20261209-001"></script>
     <script src="push-notifications.js?v=20260507-001"></script>
     
     <!-- AUDITORIA ATIVA (05/05/2026) -->

@@ -15,8 +15,8 @@
     "yuna",
     "progressive-web-app"
   ],
-  "author": "Clínicas YUNA",
-  "license": "MIT",
+  "author": "Samuel dos Reis Lacerda Junior",
+  "license": "UNLICENSED",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/clinicasyuna/yuna.git"

@@ -5,8 +5,10 @@
 **Nome do Software:** Sistema YUNA - Gerenciamento de Solicitações para Clínicas
 **Versão:** 2.0.0
 **Data de Criação:** 14 de novembro de 2024
-**Última Atualização:** 15 de dezembro de 2025
+**Última Atualização:** 9 de dezembro de 2026
 **Autor/Proprietário:** Samuel dos Reis Lacerda Junior
+**Desenvolvedor:** Samuel dos Reis Lacerda Junior
+**Licenciado para:** Clínicas YUNA
 **Empresa:** 55.004.442 SAMUEL DOS REIS LACERDA JUNIOR (MEI)
 
 ---
@@ -14,7 +16,8 @@
 ## 🏛️ **Declaração de Direitos Autorais**
 
 ```
-Copyright © 2024-2025 Samuel dos Reis Lacerda Junior. Todos os direitos reservados.
+Copyright © 2024-2026 Samuel dos Reis Lacerda Junior. Todos os direitos reservados.
+Licenciado para Clínicas YUNA. Desenvolvedor: Samuel dos Reis Lacerda Junior.
 
 Este software e sua documentação são propriedade intelectual protegida por 
 direitos autorais. Nenhuma parte deste software pode ser reproduzida, 
@@ -71,4 +74,4 @@ Para obter licenças de uso, entre em contato:
 ---
 
 **Data de Criação deste Documento:** 14 de novembro de 2024
-**Última Atualização:** 15 de dezembro de 2025
+**Última Atualização:** 9 de dezembro de 2026

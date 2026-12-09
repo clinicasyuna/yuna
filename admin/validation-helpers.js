@@ -115,11 +115,15 @@ class ValidationHelper {
         }
 
         const lower = department.toLowerCase().trim();
+        const equipesRegistradas = typeof window !== 'undefined' && typeof window.obterEquipes === 'function'
+            ? window.obterEquipes().map(equipe => equipe.id)
+            : [];
+        const permitidos = this.ALLOWED_DEPARTMENTS.concat(equipesRegistradas);
 
-        if (!this.ALLOWED_DEPARTMENTS.includes(lower)) {
+        if (!permitidos.includes(lower)) {
             return { 
                 valid: false, 
-                message: `Departamento inválido. Permitidos: ${this.ALLOWED_DEPARTMENTS.join(', ')}` 
+                message: `Departamento inválido. Permitidos: ${permitidos.join(', ')}` 
             };
         }
 

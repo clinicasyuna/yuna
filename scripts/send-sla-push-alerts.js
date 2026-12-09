@@ -42,6 +42,26 @@ function getSlaConfig(equipe) {
     return SLA_BY_EQUIPE[normalized] || { minutos: 240, nome: equipe || 'Equipe' };
 }
 
+// Equipes criadas no painel administrativo trazem o próprio SLA na coleção "equipes"
+async function carregarSlaEquipesPersonalizadas(db) {
+    try {
+        const snapshot = await db.collection('equipes').get();
+        snapshot.forEach((doc) => {
+            const data = doc.data() || {};
+            const minutos = Number(data.slaMinutos);
+            const padrao = ['manutencao', 'higienizacao', 'hotelaria'].includes(doc.id);
+
+            if (padrao || data.ativo === false || !Number.isFinite(minutos) || minutos < 15 || minutos > 4320) {
+                return;
+            }
+
+            SLA_BY_EQUIPE[doc.id] = { minutos, nome: String(data.nome || '').trim() || doc.id };
+        });
+    } catch (error) {
+        console.warn('[SLA-PUSH] Nao foi possivel carregar o SLA das equipes personalizadas:', error.message);
+    }
+}
+
 function toDate(value) {
     if (!value) {
         return null;
@@ -129,7 +149,8 @@ async function run() {
 
     const [solicitacoesSnapshot, tokensSnapshot] = await Promise.all([
         db.collection('solicitacoes').where('status', 'in', ['pendente', 'em-andamento']).get(),
-        db.collection('admin_push_tokens').where('enabled', '==', true).get()
+        db.collection('admin_push_tokens').where('enabled', '==', true).get(),
+        carregarSlaEquipesPersonalizadas(db)
     ]);
 
     if (solicitacoesSnapshot.empty || tokensSnapshot.empty) {

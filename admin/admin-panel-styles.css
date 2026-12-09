@@ -3165,3 +3165,18 @@ h2.finalizar-solicitacao {
   display: block;
 }
 
+/* Rodapé de direitos autorais */
+.copyright-footer {
+  text-align: center;
+  padding: 1.25rem 1rem 1.5rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #475569;
+}
+.copyright-footer p {
+  margin: 0;
+}
+.copyright-footer strong {
+  color: #1e293b;
+}
+

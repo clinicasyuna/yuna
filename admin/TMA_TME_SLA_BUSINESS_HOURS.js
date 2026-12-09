@@ -217,7 +217,10 @@ function calcularSLAComplianceComPausa(tempos, equipe) {
         'manutencao': 240,      // 4 horas
         'nutricao': 60,         // 1 hora
         'higienizacao': 120,    // 2 horas
-        'hotelaria': 180        // 3 horas
+        'hotelaria': 180,       // 3 horas
+        ...(typeof window !== 'undefined' && typeof window.obterMapaSLAEquipes === 'function'
+            ? window.obterMapaSLAEquipes()
+            : {})
     };
     
     const limite = limites[equipe] || 240;

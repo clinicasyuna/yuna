@@ -3325,6 +3325,41 @@ async function carregarDadosDashboard() {
     }
 }
 
+const CORES_DEPARTAMENTOS_DASHBOARD = {
+    manutencao: '#f6b86b',
+    higienizacao: '#f4768c',
+    hotelaria: '#f05c8d'
+};
+
+const PALETA_EQUIPES_PERSONALIZADAS = ['#60a5fa', '#34d399', '#a78bfa', '#fbbf24', '#fb7185', '#2dd4bf'];
+
+// Opções <option> de equipes; usa o registro dinâmico e cai nas equipes padrão se o módulo não carregar
+function gerarOpcoesEquipesSeguro(selecionada) {
+    if (typeof window.gerarOpcoesEquipes === 'function') {
+        return window.gerarOpcoesEquipes(selecionada);
+    }
+    return [['manutencao', 'Manutenção'], ['higienizacao', 'Higienização'], ['hotelaria', 'Hotelaria']]
+        .map(([valor, nome]) => `<option value="${valor}"${valor === selecionada ? ' selected' : ''}>${nome}</option>`)
+        .join('');
+}
+
+// Equipes exibidas no dashboard: padrão + criadas pelo botão "Criar Equipe"
+function obterDepartamentosDashboard() {
+    const base = typeof window.obterEquipes === 'function' ? window.obterEquipes() : [
+        { id: 'manutencao', nome: 'Manutenção', emoji: '🔧' },
+        { id: 'higienizacao', nome: 'Higienização', emoji: '🧽' },
+        { id: 'hotelaria', nome: 'Hotelaria', emoji: '🏨' }
+    ];
+    let indicePersonalizada = 0;
+    return base.map(equipe => ({
+        id: equipe.id,
+        nome: equipe.nome,
+        emoji: equipe.emoji,
+        cor: CORES_DEPARTAMENTOS_DASHBOARD[equipe.id] ||
+            PALETA_EQUIPES_PERSONALIZADAS[indicePersonalizada++ % PALETA_EQUIPES_PERSONALIZADAS.length]
+    }));
+}
+
 function normalizarDepartamentoDashboard(solicitacao) {
     // Fonte principal: equipe (mesma base da tela inicial); fallback para campos legados.
     const bruto =
@@ -3341,6 +3376,12 @@ function normalizarDepartamentoDashboard(solicitacao) {
         .trim();
 
     if (!texto) return null;
+
+    // Correspondência exata com o registro evita que "hotelariaextra" caia em "hotelaria"
+    const textoAlfanumerico = texto.replace(/[^a-z0-9]/g, '');
+    const equipeRegistrada = obterDepartamentosDashboard().find(equipe => equipe.id === textoAlfanumerico);
+    if (equipeRegistrada) return equipeRegistrada.id;
+
     if (texto.includes('manutenc')) return 'manutencao';
     if (texto.includes('higien')) return 'higienizacao';
     if (texto.includes('hotel')) return 'hotelaria';
@@ -3351,16 +3392,17 @@ function normalizarDepartamentoDashboard(solicitacao) {
 function calcularMetricasDashboard(solicitacoes) {
     console.log('[DASHBOARD] 🧮 Calculando métricas...');
     
+    const departamentosVazios = {};
+    obterDepartamentosDashboard().forEach(equipe => {
+        departamentosVazios[equipe.id] = { total: 0, pendentes: 0, andamento: 0, finalizadas: 0 };
+    });
+    
     const metricas = {
         total: solicitacoes.length,
         pendentes: 0,
         andamento: 0,
         finalizadas: 0,
-        departamentos: {
-            manutencao: { total: 0, pendentes: 0, andamento: 0, finalizadas: 0 },
-            higienizacao: { total: 0, pendentes: 0, andamento: 0, finalizadas: 0 },
-            hotelaria: { total: 0, pendentes: 0, andamento: 0, finalizadas: 0 }
-        },
+        departamentos: departamentosVazios,
         tempos: []
     };
     
@@ -3492,17 +3534,12 @@ function renderizarGraficoDepartamentos(solicitacoes) {
     }
     
     // Contar solicitações por departamento
-    const departamentos = {
-        'Manutenção': 0,
-        'Higienização': 0,
-        'Hotelaria': 0
-    };
-
-    const chaveParaNome = {
-        manutencao: 'Manutenção',
-        higienizacao: 'Higienização',
-        hotelaria: 'Hotelaria'
-    };
+    const departamentos = {};
+    const chaveParaNome = {};
+    obterDepartamentosDashboard().forEach(equipe => {
+        departamentos[equipe.nome] = 0;
+        chaveParaNome[equipe.id] = equipe.nome;
+    });
     
     solicitacoes.forEach(sol => {
         const departamento = normalizarDepartamentoDashboard(sol);
@@ -3565,17 +3602,12 @@ function atualizarTabelaDepartamentos(metricas) {
         return;
     }
     
-    const departamentoNomes = {
-        manutencao: '🔧 Manutenção',
-        higienizacao: '🧽 Higienização',
-        hotelaria: '🏨 Hotelaria'
-    };
-    
-    const departamentoCores = {
-        manutencao: '#f6b86b',
-        higienizacao: '#f4768c',
-        hotelaria: '#f05c8d'
-    };
+    const departamentoNomes = {};
+    const departamentoCores = {};
+    obterDepartamentosDashboard().forEach(equipe => {
+        departamentoNomes[equipe.id] = `${equipe.emoji} ${equipe.nome}`;
+        departamentoCores[equipe.id] = equipe.cor;
+    });
     
     tbody.innerHTML = Object.entries(metricas.departamentos).map(([key, data]) => {
         const taxaConclusao = data.total > 0 ? Math.round((data.finalizadas / data.total) * 100) : 0;
@@ -4025,9 +4057,7 @@ window.editarUsuario = async function(userId) {
                 <div id="campo-departamento" style="margin-bottom: 16px; ${userCollection === 'usuarios_admin' ? 'display: none;' : ''}">
                     <label style="display: block; margin-bottom: 4px; color: #374151; font-weight: 500;">Departamento:</label>
                     <select id="edit-departamento" style="width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px;">
-                        <option value="manutencao" ${userData.departamento === 'manutencao' ? 'selected' : ''}>Manutenção</option>
-                        <option value="higienizacao" ${userData.departamento === 'higienizacao' ? 'selected' : ''}>Higienização</option>
-                        <option value="hotelaria" ${userData.departamento === 'hotelaria' ? 'selected' : ''}>Hotelaria</option>
+                        ${gerarOpcoesEquipesSeguro(userData.departamento)}
                     </select>
                 </div>
                 
@@ -4988,6 +5018,11 @@ async function carregarSolicitacoes() {
         console.log('[DEBUG] Projeto:', window.db.app.options.projectId);
         console.log('[DEBUG] Coleção: solicitacoes');
         
+        // Carrega equipes personalizadas (padrão + criadas no painel) antes de agrupar
+        if (typeof window.carregarEquipes === 'function') {
+            await window.carregarEquipes();
+        }
+        
         const snapshot = await consultarSolicitacoesDoPainel(usuarioAdmin).get();
         
         console.log('[DEBUG] Snapshot recebido:', {
@@ -5024,12 +5059,10 @@ async function carregarSolicitacoes() {
         let quartosAtivos = new Set();
         const hoje = new Date().toISOString().slice(0, 10);
         
-        // Contadores por equipe
-        const equipes = {
-            manutencao: [],
-            higienizacao: [],
-            hotelaria: []
-        };
+        // Contadores por equipe (padrão + personalizadas)
+        const equipes = typeof window.criarMapaEquipesVazio === 'function'
+            ? window.criarMapaEquipesVazio()
+            : { manutencao: [], higienizacao: [], hotelaria: [] };
         
         let totalDocs = 0;
         let docsProcessados = 0;
@@ -5357,6 +5390,13 @@ function adicionarNovaSolicitacao(novaSolicitacao) {
     }
 }
 
+function obterMapaSLAMinutos() {
+    return {
+        'manutencao': 240, 'higienizacao': 120, 'hotelaria': 180,
+        ...(typeof window.obterMapaSLAEquipes === 'function' ? window.obterMapaSLAEquipes() : {})
+    };
+}
+
 function obterConfiguracaoSLAEquipe(equipe) {
     const equipeNormalizada = String(equipe || '').toLowerCase();
 
@@ -5368,7 +5408,16 @@ function obterConfiguracaoSLAEquipe(equipe) {
         'hotelaria': { slaMinutos: 180, nome: 'Hotelaria' }
     };
 
-    return slaConfig[equipeNormalizada] || { slaMinutos: 240, nome: equipe || 'Equipe' };
+    if (slaConfig[equipeNormalizada]) return slaConfig[equipeNormalizada];
+
+    const equipePersonalizada = typeof window.obterEquipes === 'function'
+        ? window.obterEquipes().find(item => item.id === equipeNormalizada)
+        : null;
+    if (equipePersonalizada) {
+        return { slaMinutos: equipePersonalizada.slaMinutos, nome: equipePersonalizada.nome };
+    }
+
+    return { slaMinutos: 240, nome: equipe || 'Equipe' };
 }
 
 function obterDataCriacaoSolicitacao(solicitacao) {
@@ -6095,6 +6144,7 @@ function atualizarVisibilidadeBotoes() {
             panelTitle.textContent = '🏥 Painel Administrativo - Super Admin';
         } else if (isEquipe && usuarioAdmin.equipe) {
             const nomeEquipe = {
+                ...(typeof window.obterNomesEquipes === 'function' ? window.obterNomesEquipes() : {}),
                 'manutencao': 'Manutenção',
                 'higienizacao': 'Higienização',
                 'hotelaria': 'Hotelaria'
@@ -7963,9 +8013,7 @@ function calcularAlertas(solicitacoes) {
     const agora = new Date();
     
     // SLA próximo do limite
-    const slaConfig = {
-        'manutencao': 240, 'higienizacao': 120, 'hotelaria': 180
-    };
+    const slaConfig = obterMapaSLAMinutos();
     
     solicitacoes.forEach(sol => {
         if ((sol.status === 'pendente' || sol.status === 'em-andamento') && sol.criadoEm) {
@@ -8030,9 +8078,7 @@ function calcularSLACompliance(tempos, equipe) {
     }
     
     // Fallback: versão original (sem pausa)
-    const limites = {
-        'manutencao': 240, 'higienizacao': 120, 'hotelaria': 180
-    };
+    const limites = obterMapaSLAMinutos();
     
     const limite = limites[equipe] || 240;
     const cumpridos = tempos.filter(tempo => tempo <= limite).length;
@@ -8172,6 +8218,7 @@ function gerarCardsKPI(metricas) {
 
 function gerarCardsEquipes(equipesMetricas) {
     const equipesNomes = {
+        ...(typeof window.obterNomesEquipes === 'function' ? window.obterNomesEquipes() : {}),
         manutencao: 'Manutenção',
         higienizacao: 'Higienização',
         hotelaria: 'Hotelaria'
@@ -8290,9 +8337,7 @@ function calcularMetricasGerais(solicitacoes) {
                     equipeMetrica.contadorValidos++;
                     
                     // Verificar SLA básico
-                    const slaConfig = {
-                        'manutencao': 240, 'higienizacao': 120, 'hotelaria': 180
-                    };
+                    const slaConfig = obterMapaSLAMinutos();
                     const slaLimite = slaConfig[equipe] || 240;
                     
                     if (tempoTotal <= slaLimite) {
@@ -8351,6 +8396,7 @@ function gerarHTMLDashboard(metricas, opcoes = {}) {
         
         // Nome amigável da equipe
         const nomeEquipe = {
+            ...(typeof window.obterNomesEquipes === 'function' ? window.obterNomesEquipes() : {}),
             'manutencao': 'Manutenção',
             'higienizacao': 'Higienização',
             'hotelaria': 'Hotelaria'
@@ -8358,6 +8404,9 @@ function gerarHTMLDashboard(metricas, opcoes = {}) {
         
         // Ícone da equipe
         const iconeEquipe = {
+            ...(typeof window.obterEquipes === 'function'
+                ? Object.fromEntries(window.obterEquipes().map(e => [e.id, e.emoji]))
+                : {}),
             'manutencao': '🔧',
             'higienizacao': '🧽',
             'hotelaria': '🛏️'
@@ -8384,6 +8433,7 @@ function gerarHTMLDashboard(metricas, opcoes = {}) {
     // Se não há dados da equipe específica, mostrar mensagem
     if (!isSuperAdmin && equipesParaExibir.length === 0 && equipeUsuario) {
         const nomeEquipe = {
+            ...(typeof window.obterNomesEquipes === 'function' ? window.obterNomesEquipes() : {}),
             'manutencao': 'Manutenção',
             'higienizacao': 'Higienização',
             'hotelaria': 'Hotelaria'
@@ -8741,13 +8791,15 @@ function renderizarCardsEquipe(equipes) {
     const icones = {
         manutencao: 'tools',
         higienizacao: 'broom',
-        hotelaria: 'bed'
+        hotelaria: 'bed',
+        ...(typeof window.obterIconesEquipes === 'function' ? window.obterIconesEquipes() : {})
     };
     
     const equipesNomes = {
         manutencao: 'Manutenção',
         higienizacao: 'Higienização',
-        hotelaria: 'Hotelaria'
+        hotelaria: 'Hotelaria',
+        ...(typeof window.obterNomesEquipes === 'function' ? window.obterNomesEquipes() : {})
     };
     
     // Função para formatar data e hora
@@ -9508,9 +9560,7 @@ function preencherDetalhesModal(solicitacao, dadosAcompanhante) {
             
             if (solicitacao.status === 'finalizada' && solicitacao.metricas) {
                 const m = solicitacao.metricas;
-                const slaConfig = {
-                    'manutencao': 240, 'higienizacao': 120, 'hotelaria': 180
-                };
+                const slaConfig = obterMapaSLAMinutos();
                 const slaLimite = slaConfig[solicitacao.equipe] || 240;
                 const slaStatus = m.statusSLA || (m.tempoTotal <= slaLimite ? 'cumprido' : 'violado');
                 const slaColor = slaStatus === 'cumprido' ? '#059669' : '#dc2626';
@@ -9525,9 +9575,7 @@ function preencherDetalhesModal(solicitacao, dadosAcompanhante) {
             
             // SLA em tempo real para solicitações não finalizadas
             if (solicitacao.status !== 'finalizada') {
-                const slaConfig = {
-                    'manutencao': 240, 'higienizacao': 120, 'hotelaria': 180
-                };
+                const slaConfig = obterMapaSLAMinutos();
                 const slaLimite = slaConfig[solicitacao.equipe] || 240;
                 const tempoRestante = slaLimite - tempoDesdeAbertura;
                 const slaColor = tempoRestante > 0 ? '#059669' : '#dc2626';
@@ -11168,9 +11216,7 @@ function abrirFiltrosSatisfacao() {
                 <label style="display: block; margin-bottom: 8px; color: #374151; font-weight: 500;">Equipe:</label>
                 <select id="filtro-equipe" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 6px;">
                     <option value="">Todas as equipes</option>
-                    <option value="manutencao">Manutenção</option>
-                    <option value="higienizacao">Higienização</option>
-                    <option value="hotelaria">Hotelaria</option>
+                    ${gerarOpcoesEquipesSeguro(null)}
                 </select>
             </div>
             
@@ -13321,21 +13367,16 @@ function atualizarEmptyState(equipe, visibleCount) {
     if (visibleCount === 0) {
         if (!emptyState) {
             const icones = {
+                ...(typeof window.obterIconesEquipes === 'function' ? window.obterIconesEquipes() : {}),
                 'manutencao': 'tools',
                 'higienizacao': 'spray-can',
                 'hotelaria': 'bed'
             };
             
-            const equipesNomes = {
-                'manutencao': 'Manutenção',
-                'higienizacao': 'Higienização',
-                'hotelaria': 'Hotelaria'
-            };
-            
             emptyState = document.createElement('div');
             emptyState.className = 'empty-state filter-empty';
             emptyState.innerHTML = `
-                <i class="fas fa-${icones[equipe]}"></i>
+                <i class="fas fa-${icones[equipe] || 'users'}"></i>
                 <p>Nenhuma solicitação encontrada com os filtros aplicados</p>
             `;
             content.appendChild(emptyState);
@@ -13561,6 +13602,7 @@ function renderizarGraficoEquipes(equipesData) {
     }
     
     const equipesNomes = {
+        ...(typeof window.obterNomesEquipes === 'function' ? window.obterNomesEquipes() : {}),
         manutencao: 'Manutenção',
         higienizacao: 'Higienização',
         hotelaria: 'Hotelaria'
