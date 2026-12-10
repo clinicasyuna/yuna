@@ -4,6 +4,7 @@
     grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
     gap: 1.5rem;
     margin-top: 1.5rem;
+    align-items: stretch;
 }
 
 .team-panel {
@@ -11,6 +12,9 @@
     border-radius: 16px;
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
     border: 1px solid #e2e8f0;
+    border-top: 4px solid #5eead4;
+    box-sizing: border-box;
+    height: 100%;
     overflow: hidden;
     transition: all 0.3s ease;
     position: relative;
@@ -22,7 +26,13 @@
 }
 
 .team-header {
-    padding: 1.25rem 1.5rem;
+    --team-color-primary: #0d9488;
+    --team-color-secondary: #0f766e;
+    padding: 1rem 1.25rem;
+    min-height: 84px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    gap: 0.75rem;
     font-weight: 600;
     font-size: 1.1rem;
     color: white;
@@ -75,11 +85,26 @@
     align-items: center;
     gap: 0.75rem;
     font-weight: 600;
+    font-size: 1.1rem;
+    line-height: 1.25;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: #fff !important;
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
 }
 
-.team-header i {
+.team-header h3 i {
     font-size: 1.25rem;
     opacity: 0.9;
+    flex-shrink: 0;
+    color: #fff;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
+}
+
+.team-header .badge {
+    flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.25);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 }
 
 .badge {
@@ -97,6 +122,7 @@
     padding: 1.5rem;
     max-height: 400px;
     overflow-y: auto;
+    min-height: 0;
 }
 
 .team-content::-webkit-scrollbar {

@@ -365,6 +365,11 @@
             min-height: 1.2em;
         }
 
+        .service-card[data-equipe-personalizada] h3 {
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+
         .service-card p {
             opacity: 0.95;
             font-size: 13px;
@@ -1817,6 +1822,10 @@
                         <p>Roupas de cama, toalhas, amenidades</p>
                     </div>
                 </div>
+                <div id="equipes-status" class="atendimento-info hidden" role="status">
+                    <span id="equipes-status-texto"></span>
+                    <button id="equipes-tentar-novamente" type="button" class="btn-secondary hidden" onclick="carregarEquipesPersonalizadas()">Tentar novamente</button>
+                </div>
             </div>
 
             <!-- Resumo de Solicitações -->
@@ -2450,6 +2459,8 @@
         const EQUIPES_PADRAO_PORTAL = ['manutencao', 'higienizacao', 'hotelaria'];
         const EMOJIS_EQUIPES_PORTAL = ['👥', '🍽️', '🛎️', '🚚', '💻', '🩺', '🛡️', '🔩', '🧴', '📋'];
         let equipesPersonalizadas = [];
+        let unsubscribeEquipesPersonalizadas = null;
+        let geracaoListenerEquipes = 0;
 
         function obterEquipePersonalizada(id) {
             return equipesPersonalizadas.find(equipe => equipe.id === id) || null;
@@ -2479,45 +2490,74 @@
             });
         }
 
-        async function carregarEquipesPersonalizadas() {
-            try {
-                const snapshot = await window.db.collection('equipes').get();
-                const lista = [];
-                snapshot.forEach(doc => {
-                    const dados = doc.data() || {};
-                    const nome = String(dados.nome || '').replace(/[<>"'`&\\]/g, '').trim().slice(0, 40);
-                    if (!/^[a-z0-9]{2,30}$/.test(doc.id) || EQUIPES_PADRAO_PORTAL.includes(doc.id)) return;
-                    if (dados.ativo === false || nome.length < 2) return;
-                    lista.push({
-                        id: doc.id,
-                        nome,
-                        emoji: EMOJIS_EQUIPES_PORTAL.includes(dados.emoji) ? dados.emoji : '👥',
-                        opcoesSolicitacao: Array.isArray(dados.opcoesSolicitacao)
-                            ? [...new Set(dados.opcoesSolicitacao
-                                .filter(opcao => typeof opcao === 'string' && opcao.trim())
-                                .map(opcao => opcao.trim()))]
-                            : []
-                    });
-                });
-                lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-                equipesPersonalizadas = lista;
-            } catch (error) {
-                // Sem as equipes personalizadas o portal segue com as três equipes padrão
-                console.warn('[EQUIPES] Não foi possível carregar equipes personalizadas:', error?.code || error?.message);
+        function mostrarStatusEquipes(mensagem, permitirNovaTentativa = false) {
+            const status = document.getElementById('equipes-status');
+            if (!status) return;
+            document.getElementById('equipes-status-texto').textContent = mensagem;
+            document.getElementById('equipes-tentar-novamente').classList.toggle('hidden', !permitirNovaTentativa);
+            status.classList.toggle('hidden', !mensagem);
+        }
+
+        function pararListenerEquipesPersonalizadas() {
+            geracaoListenerEquipes++;
+            if (unsubscribeEquipesPersonalizadas) {
+                unsubscribeEquipesPersonalizadas();
+                unsubscribeEquipesPersonalizadas = null;
             }
-            renderizarCardsEquipesPersonalizadas();
+        }
+
+        function carregarEquipesPersonalizadas() {
+            pararListenerEquipesPersonalizadas();
+            const userId = firebase.auth().currentUser?.uid;
+            if (!userId) return;
+            const geracao = geracaoListenerEquipes;
+            const sessaoAtual = () => geracao === geracaoListenerEquipes && firebase.auth().currentUser?.uid === userId;
+            const informarErro = error => {
+                if (!sessaoAtual()) return;
+                console.error('[EQUIPES] Não foi possível acompanhar as equipes:', error?.code || error?.message);
+                mostrarStatusEquipes('Não foi possível atualizar a lista de equipes. Verifique sua conexão e tente novamente.', true);
+            };
+            mostrarStatusEquipes('Carregando equipes disponíveis...');
+            try {
+                unsubscribeEquipesPersonalizadas = window.db.collection('equipes').onSnapshot(snapshot => {
+                    if (!sessaoAtual()) return;
+                    const lista = [];
+                    snapshot.forEach(doc => {
+                        const dados = doc.data() || {};
+                        const nome = String(dados.nome || '').replace(/[<>"'`&\\]/g, '').trim().slice(0, 40);
+                        if (!/^[a-z0-9]{2,30}$/.test(doc.id) || EQUIPES_PADRAO_PORTAL.includes(doc.id)) return;
+                        if (dados.ativo === false || nome.length < 2) return;
+                        lista.push({
+                            id: doc.id,
+                            nome,
+                            emoji: EMOJIS_EQUIPES_PORTAL.includes(dados.emoji) ? dados.emoji : '👥',
+                            opcoesSolicitacao: Array.isArray(dados.opcoesSolicitacao)
+                                ? [...new Set(dados.opcoesSolicitacao
+                                    .filter(opcao => typeof opcao === 'string' && opcao.trim())
+                                    .map(opcao => opcao.trim()))]
+                                : []
+                        });
+                    });
+                    lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+                    equipesPersonalizadas = lista;
+                    renderizarCardsEquipesPersonalizadas();
+                    mostrarStatusEquipes('');
+                }, informarErro);
+            } catch (error) {
+                informarErro(error);
+            }
         }
 
         // Monitorar estado de autenticação
         firebase.auth().onAuthStateChanged(async (user) => {
             currentUser = user;
             if (user) {
+                carregarEquipesPersonalizadas();
                 console.log('✅ Usuário logado:', user.email);
                 await carregarDadosUsuario(user);
                    await atualizarResumoSolicitacoes(user.uid);
                 iniciarListenerSatisfacao(user.uid);
                 showMainSection();
-                carregarEquipesPersonalizadas();
                 
                 // Inicializar sistema de timeout de sessão
                 initializeSessionTimeout();
@@ -2583,8 +2623,10 @@
                 console.log('[PWA] ✅ Todos os módulos PWA inicializados (Phase 4 - Analytics ativo)');
             } else {
                 console.warn('👤 Usuário não logado (onAuthStateChanged)');
+                pararListenerEquipesPersonalizadas();
                 equipesPersonalizadas = [];
                 renderizarCardsEquipesPersonalizadas();
+                mostrarStatusEquipes('');
                 showAuthSection();
             }
         });

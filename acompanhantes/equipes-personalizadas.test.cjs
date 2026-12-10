@@ -19,17 +19,47 @@ function trecho(inicio, fim) {
 }
 
 async function criarPortal(cadastro = equipe) {
-    const campos = {};
+    function elemento() {
+        const classes = new Set();
+        return {
+            children: [], dataset: {}, style: {},
+            classList: {
+                contains: classe => classes.has(classe),
+                toggle: (classe, adicionar) => adicionar ? classes.add(classe) : classes.delete(classe)
+            },
+            append(...filhos) {
+                filhos.forEach(filho => {
+                    filho.parentElement = this;
+                    this.children.push(filho);
+                });
+            },
+            appendChild(filho) { this.append(filho); },
+            remove() { this.parentElement.children = this.parentElement.children.filter(item => item !== this); },
+            querySelectorAll: function () { return this.children; }
+        };
+    }
+    const campos = {
+        'services-grid': elemento(),
+        'equipes-status': elemento(),
+        'equipes-status-texto': elemento(),
+        'equipes-tentar-novamente': elemento()
+    };
     const gravacoes = [];
     const toasts = [];
+    const listeners = [];
     const user = { uid: 'acompanhante-teste', email: 'acompanhante@example.invalid' };
+    const auth = { currentUser: user };
+    const snapshot = dados => ({
+        forEach: fn => dados.forEach(item => fn({ id: item.id, data: () => item }))
+    });
     const context = vm.createContext({
         document: {
             getElementById: id => campos[id] || null,
+            createElement: elemento,
             querySelectorAll: () => []
         },
         firebase: {
-            auth: () => ({ currentUser: user }),
+            auth: () => auth,
             firestore: { FieldValue: { serverTimestamp: () => 'timestamp' } }
         },
         console: { log() {}, warn() {}, error() {} },
@@ -37,6 +67,13 @@ async function criarPortal(cadastro = equipe) {
         enviarEmailNovaSolicitacaoEquipe: async () => ({ sent: false, reason: 'emailjs-not-configured' }),
         db: {
             collection: nome => ({
+                onSnapshot: (next, error) => {
+                    assert.equal(nome, 'equipes');
+                    const listener = { next, error, ativo: true };
+                    listeners.push(listener);
+                    next(snapshot([cadastro]));
+                    return () => { listener.ativo = false; };
+                },
                 get: async () => ({
                     forEach: fn => fn({ id: cadastro.id, data: () => cadastro })
                 }),
@@ -61,7 +98,8 @@ async function criarPortal(cadastro = equipe) {
     context.gerarNumeroSolicitacaoSequencial = async () => 'TESTE-0001';
     await context.carregarEquipesPersonalizadas();
     return {
-        context, campos, gravacoes, toasts,
+        context, campos, gravacoes, toasts, auth, listeners,
+        emitir(dados) { listeners.filter(item => item.ativo).forEach(item => item.next(snapshot(dados))); },
         preencher(tipo) {
             campos['tipo-personalizada'] = { value: tipo };
             campos['descricao-personalizada'] = { value: 'Detalhes de teste' };
@@ -78,6 +116,48 @@ async function criarPortal(cadastro = equipe) {
         }
     };
 }
+
+test('atualiza cards de equipes criadas durante a sessao sem recarregar ou duplicar', async () => {
+    const portal = await criarPortal();
+    const grid = portal.campos['services-grid'];
+    portal.emitir([]);
+    assert.equal(grid.children.length, 0);
+    portal.emitir([equipe]);
+    portal.emitir([equipe]);
+    assert.equal(grid.children.length, 1);
+    assert.equal(grid.children[0].children[1].textContent, 'Enfermagem/Nutrição');
+    let selecionada;
+    portal.context.abrirSolicitacao = id => { selecionada = id; };
+    grid.children[0].onclick();
+    assert.equal(selecionada, equipe.id);
+    portal.emitir([{ ...equipe, ativo: false }]);
+    assert.equal(grid.children.length, 0);
+});
+
+test('erro de consulta fica visivel e nova tentativa substitui o listener anterior', async () => {
+    const portal = await criarPortal();
+    const anterior = portal.listeners[0];
+    anterior.error({ code: 'permission-denied' });
+    assert.equal(portal.campos['equipes-status'].classList.contains('hidden'), false);
+    assert.match(portal.campos['equipes-status-texto'].textContent, /Não foi possível/);
+    assert.equal(portal.campos['equipes-tentar-novamente'].classList.contains('hidden'), false);
+    portal.context.carregarEquipesPersonalizadas();
+    assert.equal(portal.listeners.filter(item => item.ativo).length, 1);
+    assert.equal(portal.campos['equipes-status'].classList.contains('hidden'), true);
+    anterior.next({ forEach() {} });
+    assert.equal(portal.campos['services-grid'].children.length, 1);
+    portal.context.pararListenerEquipesPersonalizadas();
+    assert.equal(portal.listeners.filter(item => item.ativo).length, 0);
+});
+
+test('snapshot de uma sessao encerrada nao altera o catalogo', async () => {
+    const portal = await criarPortal();
+    portal.auth.currentUser = null;
+    portal.emitir([]);
+    assert.equal(portal.campos['services-grid'].children.length, 1);
+    portal.context.carregarEquipesPersonalizadas();
+    assert.equal(portal.listeners.filter(item => item.ativo).length, 0);
+});
 
 test('as tres opcoes obrigatorias sobrevivem a confirmacao e sao enviadas com a equipe correta', async () => {
     const portal = await criarPortal();

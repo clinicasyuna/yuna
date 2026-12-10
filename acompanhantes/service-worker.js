@@ -6,7 +6,7 @@
  * Suporta: Background Sync, Offline Queue, Periodic Sync
  */
 
-const CACHE_NAME = 'yuna-acompanhantes-v2-20261210-001';
+const CACHE_NAME = 'yuna-acompanhantes-v2-20261210-002';
 const STATIC_ASSETS = [
   './',
   './index.html',
