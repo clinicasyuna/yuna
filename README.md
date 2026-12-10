@@ -38,6 +38,8 @@ O portal acompanha alterações no cadastro de equipes em tempo real, sem exigir
 novo login. Se a consulta falhar, exibe um aviso com opção de tentar novamente.
 O listener é encerrado no logout. No painel administrativo, equipes personalizadas
 usam cabeçalho verde e mantêm as mesmas dimensões das demais equipes da linha.
+No portal, os quatro cards ficam na mesma linha a partir de 640 px. Se o nome
+Enfermagem/Nutrição não couber inteiro, a quebra ocorre após a barra, sem dividir as palavras.
 
 Validação local, sem gravar solicitações reais:
 `node --test acompanhantes/equipes-personalizadas.test.cjs admin/equipes-dinamicas.test.cjs admin/admin-login.test.cjs`.

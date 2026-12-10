@@ -19,17 +19,21 @@ function trecho(inicio, fim) {
 }
 
 async function criarPortal(cadastro = equipe) {
-    function elemento() {
+    function elemento(tagName) {
         const classes = new Set();
         return {
-            children: [], dataset: {}, style: {},
+            tagName, children: [], dataset: {}, style: {},
+            get textContent() {
+                return this.children.map(filho => typeof filho === 'string' ? filho : filho.textContent).join('');
+            },
+            set textContent(texto) { this.children = [texto]; },
             classList: {
                 contains: classe => classes.has(classe),
                 toggle: (classe, adicionar) => adicionar ? classes.add(classe) : classes.delete(classe)
             },
             append(...filhos) {
                 filhos.forEach(filho => {
-                    filho.parentElement = this;
+                    if (typeof filho !== 'string') filho.parentElement = this;
                     this.children.push(filho);
                 });
             },
@@ -132,6 +136,17 @@ test('atualiza cards de equipes criadas durante a sessao sem recarregar ou dupli
     assert.equal(selecionada, equipe.id);
     portal.emitir([{ ...equipe, ativo: false }]);
     assert.equal(grid.children.length, 0);
+});
+
+test('preserva o nome e oferece quebra apenas após a barra no título e na descrição', async () => {
+    const portal = await criarPortal();
+    const [, titulo, descricao] = portal.campos['services-grid'].children[0].children;
+    for (const campo of [titulo, descricao]) {
+        const nome = campo.children.at(-1);
+        assert.equal(nome.textContent, equipe.nome);
+        const comQuebras = nome.children.map(no => no.tagName === 'wbr' ? '|' : no).join('');
+        assert.equal(comQuebras, 'Enfermagem/|Nutrição');
+    }
 });
 
 test('erro de consulta fica visivel e nova tentativa substitui o listener anterior', async () => {

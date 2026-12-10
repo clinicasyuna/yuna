@@ -370,6 +370,11 @@
             overflow-wrap: anywhere;
         }
 
+        .service-card .nome-equipe {
+            display: inline-block;
+            max-width: 100%;
+        }
+
         .service-card p {
             opacity: 0.95;
             font-size: 13px;
@@ -413,6 +418,16 @@
 
         .service-card.hotelaria:hover {
             box-shadow: 0 18px 40px rgba(234, 88, 12, 0.18);
+        }
+
+        .service-card[data-equipe-personalizada] {
+            --accent: #7c3aed;
+            background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%);
+            box-shadow: 0 10px 30px rgba(124, 58, 237, 0.12);
+        }
+
+        .service-card[data-equipe-personalizada]:hover {
+            box-shadow: 0 18px 40px rgba(124, 58, 237, 0.18);
         }
 
         .toast {
@@ -1124,6 +1139,21 @@
             .container {
                 max-width: 520px;
                 padding: 3rem;
+            }
+
+            .container:has(#main-section:not(.hidden) [data-equipe-personalizada]) {
+                max-width: 64rem;
+                padding-inline: 1rem;
+            }
+
+            .services-grid:has(> [data-equipe-personalizada]) {
+                grid-template-columns: repeat(4, minmax(0, 1fr));
+                grid-auto-rows: 1fr;
+                gap: 0.75rem;
+            }
+
+            .services-grid:has(> [data-equipe-personalizada]) .service-card {
+                padding-inline: 0.5rem;
             }
 
             .metrics-grid {
@@ -2466,6 +2496,15 @@
             return equipesPersonalizadas.find(equipe => equipe.id === id) || null;
         }
 
+        function criarNomeEquipeCard(nome) {
+            const elemento = document.createElement('span');
+            elemento.className = 'nome-equipe';
+            const [primeiraParte, ...restante] = nome.split('/');
+            elemento.append(primeiraParte);
+            restante.forEach(parte => elemento.append('/', document.createElement('wbr'), parte));
+            return elemento;
+        }
+
         function renderizarCardsEquipesPersonalizadas() {
             const grid = document.getElementById('services-grid');
             if (!grid) return;
@@ -2481,9 +2520,9 @@
                 icone.className = 'icon';
                 icone.textContent = equipe.emoji;
                 const titulo = document.createElement('h3');
-                titulo.textContent = equipe.nome;
+                titulo.append(criarNomeEquipeCard(equipe.nome));
                 const descricao = document.createElement('p');
-                descricao.textContent = `Solicitações para a equipe de ${equipe.nome}`;
+                descricao.append('Solicitações para a equipe de ', criarNomeEquipeCard(equipe.nome));
 
                 card.append(icone, titulo, descricao);
                 grid.appendChild(card);
