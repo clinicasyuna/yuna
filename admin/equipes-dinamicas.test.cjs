@@ -50,7 +50,7 @@ function carregarModulo({ docs = {}, role = 'super_admin', falharLeitura = false
         console: { warn() {}, error() {} }
     });
     vm.runInContext(source, context);
-    return { window, store, campos, toasts };
+    return { window, store, campos, toasts, context };
 }
 
 test('carrega equipes personalizadas, descarta registros invalidos e saneia os dados', async () => {
@@ -112,4 +112,40 @@ test('falha de leitura no Firestore mantem as equipes padrao', async () => {
     const equipes = await window.carregarEquipes(true);
 
     assert.equal(equipes.map(equipe => equipe.id).join(), 'manutencao,higienizacao,hotelaria');
+});
+
+test('exibe solicitacoes de Enfermagem/Nutricao e restringe a conta ao proprio departamento', async () => {
+    const id = 'enfermagemnutricao';
+    const { window, context } = carregarModulo({ role: 'equipe', docs: {
+        [id]: { nome: 'Enfermagem/Nutrição', icone: 'user-md', slaMinutos: 240, ativo: true }
+    } });
+    await window.carregarEquipes(true);
+    const panels = [];
+    context.console.log = () => {};
+    context.document.querySelector = () => ({ appendChild: panel => panels.push(panel) });
+    context.document.createElement = () => ({ setAttribute() {} });
+    context.adicionarEventosSolicitacoes = () => {};
+    context.iniciarAtualizacaoTempos = () => {};
+    context.calcularTempoAtendimento = solicitacao => window.calcularTempoAtendimento(solicitacao);
+    window.usuarioAdmin = { role: 'equipe', isEquipe: true, equipe: id, ativo: true };
+
+    const painel = fs.readFileSync(path.join(__dirname, 'admin-panel.js'), 'utf8');
+    vm.runInContext(
+        painel.slice(painel.indexOf('function escaparTextoSolicitacao('), painel.indexOf('function normalizarStatusSolicitacao(')) +
+        painel.slice(painel.indexOf('function renderizarCardsEquipe('), painel.indexOf('// === ATUALIZAÇÃO AUTOMÁTICA DOS CRONÔMETROS ===')),
+        context
+    );
+    vm.runInContext(fs.readFileSync(path.join(__dirname, 'admin-permissions.js'), 'utf8'), context);
+    const solicitacoes = ['Resolução de Problemas', 'Assistência direta', 'Orientação sobre procedimentos']
+        .map((tipo, i) => ({ id: `teste-${i}`, equipe: id, tipo, descricao: 'Teste', status: 'pendente' }));
+    context.renderizarCardsEquipe({ [id]: solicitacoes });
+    assert.equal(panels.length, 1);
+    assert.match(panels[0].innerHTML, /Enfermagem\/Nutrição/);
+    for (const solicitacao of solicitacoes) {
+        assert.ok(panels[0].innerHTML.includes(solicitacao.tipo));
+        assert.equal(window.podeVerSolicitacaoJS(window.usuarioAdmin, solicitacao), true);
+    }
+    assert.equal(window.podeVerSolicitacaoJS(window.usuarioAdmin, { equipe: 'nutricao' }), false);
+    assert.equal(window.podeVerSolicitacaoJS(window.usuarioAdmin, { equipe: 'hotelaria' }), false);
+    assert.equal(window.temPermissaoJS(window.usuarioAdmin, 'create_users'), false);
 });

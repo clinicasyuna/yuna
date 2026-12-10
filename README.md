@@ -19,6 +19,24 @@ Os testes usam Firebase e DOM simulados, sem acessar dados reais, e cobrem
 o carregamento após login, a sequência sair/entrar sem atualizar a página
 e a liberação dos indicadores e travas de carregamento em caso de falha.
 
+## Equipe Enfermagem/Nutrição
+
+A equipe usa o identificador `enfermagemnutricao` na coleção `equipes`, com
+SLA de 240 minutos e as seguintes `opcoesSolicitacao`:
+
+- Resolução de Problemas
+- Assistência direta
+- Orientação sobre procedimentos
+
+O portal exige uma dessas opções e grava seu texto em `tipo`, exibido nos
+cards e detalhes do painel administrativo. Equipes personalizadas sem
+`opcoesSolicitacao` continuam usando o formulário livre (`tipo: 'geral'`).
+O acesso da equipe usa `usuarios_equipe/{uid}` com `equipe` e `departamento`
+iguais a `enfermagemnutricao`, sem permissões de administrador.
+
+Validação local, sem gravar solicitações reais:
+`node --test acompanhantes/equipes-personalizadas.test.cjs admin/equipes-dinamicas.test.cjs admin/admin-login.test.cjs`.
+
 ## 🚀 **DEPLOY AUTOMÁTICO - SIGA ESTES PASSOS**
 
 ### **✅ Opção 1: Netlify (RECOMENDADO)**

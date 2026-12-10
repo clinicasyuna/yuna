@@ -1,0 +1,177 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const opcoes = ['Resolução de Problemas', 'Assistência direta', 'Orientação sobre procedimentos'];
+const equipe = {
+    id: 'enfermagemnutricao', nome: 'Enfermagem/Nutrição', emoji: '🩺',
+    ativo: true, opcoesSolicitacao: opcoes
+};
+
+function trecho(inicio, fim) {
+    const primeiro = source.indexOf(inicio);
+    const ultimo = source.indexOf(fim, primeiro + inicio.length);
+    assert.ok(primeiro >= 0 && ultimo > primeiro, `Trecho nao encontrado: ${inicio}`);
+    return source.slice(primeiro, ultimo);
+}
+
+async function criarPortal(cadastro = equipe) {
+    const campos = {};
+    const gravacoes = [];
+    const toasts = [];
+    const user = { uid: 'acompanhante-teste', email: 'acompanhante@example.invalid' };
+    const context = vm.createContext({
+        document: {
+            getElementById: id => campos[id] || null,
+            querySelectorAll: () => []
+        },
+        firebase: {
+            auth: () => ({ currentUser: user }),
+            firestore: { FieldValue: { serverTimestamp: () => 'timestamp' } }
+        },
+        console: { log() {}, warn() {}, error() {} },
+        showToast: (...args) => toasts.push(args),
+        enviarEmailNovaSolicitacaoEquipe: async () => ({ sent: false, reason: 'emailjs-not-configured' }),
+        db: {
+            collection: nome => ({
+                get: async () => ({
+                    forEach: fn => fn({ id: cadastro.id, data: () => cadastro })
+                }),
+                doc: () => ({
+                    get: async () => ({ exists: true, data: () => ({ nome: 'Teste', quarto: 'TESTE' }) })
+                }),
+                add: async dados => {
+                    if (nome === 'solicitacoes') gravacoes.push(dados);
+                    return { id: 'solicitacao-teste' };
+                }
+            })
+        }
+    });
+    context.window = context;
+    vm.runInContext(
+        'let equipeSelecionada = null, solicitacaoWizardStep = 1, solicitacaoWizardDados = {};\n' +
+        trecho('const EQUIPES_PADRAO_PORTAL', '// Monitorar estado de autenticação') +
+        trecho('function abrirSolicitacao(equipe)', '// Função para mostrar toast') +
+        trecho('function escaparTextoSolicitacao(valor)', 'function normalizarStatusSolicitacao(status)'),
+        context
+    );
+    context.gerarNumeroSolicitacaoSequencial = async () => 'TESTE-0001';
+    await context.carregarEquipesPersonalizadas();
+    return {
+        context, campos, gravacoes, toasts,
+        preencher(tipo) {
+            campos['tipo-personalizada'] = { value: tipo };
+            campos['descricao-personalizada'] = { value: 'Detalhes de teste' };
+            campos['prioridade-solicitacao'] = { value: 'media' };
+            campos['horario-selecionado'] = { value: '09:00' };
+            campos['solicitacao-modal'] = { style: {} };
+            vm.runInContext(`equipeSelecionada = ${JSON.stringify(cadastro.id)};
+                solicitacaoWizardDados = { equipe: equipeSelecionada };`, context);
+        },
+        confirmar() {
+            for (const id of ['tipo-personalizada', 'descricao-personalizada', 'prioridade-solicitacao', 'horario-selecionado']) {
+                delete campos[id];
+            }
+        }
+    };
+}
+
+test('as tres opcoes obrigatorias sobrevivem a confirmacao e sao enviadas com a equipe correta', async () => {
+    const portal = await criarPortal();
+    const { context } = portal;
+    const html = context.gerarFormularioDetalhesSolicitacao(equipe.id);
+    assert.match(html, /<select id="tipo-personalizada"[^>]*required/);
+    const seletorTipo = html.match(/<select id="tipo-personalizada"[^>]*>([\s\S]*?)<\/select>/)[1];
+    assert.equal((seletorTipo.match(/<option value="[^"]+"/g) || []).length, 3);
+    for (const opcao of opcoes) {
+        assert.ok(html.includes(`>${opcao}</option>`));
+        portal.preencher(opcao);
+        assert.equal(context.validarESalvarPassoDetalhes(), true);
+        assert.ok(context.montarResumoConfirmacaoSolicitacao().includes(opcao));
+        assert.ok(context.gerarFormularioDetalhesSolicitacao(equipe.id).includes(`value="${opcao}" selected`));
+        portal.confirmar();
+        await context.enviarSolicitacao();
+        const gravada = portal.gravacoes.at(-1);
+        assert.equal(gravada.tipo, opcao);
+        assert.equal(gravada.equipe, equipe.id);
+        assert.equal(gravada.tipoServico, equipe.id);
+        assert.equal(gravada.descricao, 'Detalhes de teste');
+        assert.equal(gravada.usuarioId, 'acompanhante-teste');
+    }
+    assert.equal(portal.gravacoes.length, 3);
+});
+
+test('recusa opcao vazia ou adulterada tanto ao avancar quanto ao enviar', async () => {
+    const portal = await criarPortal();
+    for (const tipo of ['', 'opcao-inexistente']) {
+        portal.preencher(tipo);
+        assert.equal(portal.context.validarESalvarPassoDetalhes(), false);
+        await portal.context.enviarSolicitacao();
+        assert.equal(portal.gravacoes.length, 0);
+    }
+    assert.equal(portal.toasts.length, 4);
+    assert.ok(portal.toasts.every(([, , tipo]) => tipo === 'error'));
+});
+
+test('equipes personalizadas sem opcoes continuam enviando tipo geral', async () => {
+    const portal = await criarPortal({ id: 'recepcao', nome: 'Recepção', ativo: true });
+    portal.preencher('');
+    assert.doesNotMatch(portal.context.gerarFormularioDetalhesSolicitacao('recepcao'), /id="tipo-personalizada"/);
+    assert.equal(portal.context.validarESalvarPassoDetalhes(), true);
+    portal.confirmar();
+    await portal.context.enviarSolicitacao();
+    assert.equal(portal.gravacoes[0].tipo, 'geral');
+});
+
+test('escapa as opcoes do cadastro no formulario e no resumo', async () => {
+    const opcao = '<img src=x onerror=alert(1)> & "teste"';
+    const portal = await criarPortal({ ...equipe, opcoesSolicitacao: [opcao] });
+    portal.preencher(opcao);
+    assert.equal(portal.context.validarESalvarPassoDetalhes(), true);
+    for (const html of [
+        portal.context.gerarFormularioDetalhesSolicitacao(equipe.id),
+        portal.context.montarResumoConfirmacaoSolicitacao()
+    ]) {
+        assert.doesNotMatch(html, /<img/);
+        assert.match(html, /&lt;img/);
+    }
+});
+
+test('envio offline preserva tipo escolhido na etapa de confirmacao', async () => {
+    const portal = await criarPortal();
+    portal.preencher(opcoes[1]);
+    assert.equal(portal.context.validarESalvarPassoDetalhes(), true);
+    portal.confirmar();
+    portal.context.navigator = { onLine: false };
+    portal.context.yunaPersistence = {
+        addPendingAction: async acao => portal.gravacoes.push(acao)
+    };
+    const offline = fs.readFileSync(path.join(__dirname, 'pwa-offline-sync.js'), 'utf8');
+    vm.runInContext(offline.slice(0, offline.indexOf('// Instância global')), portal.context);
+    const sync = vm.runInContext('new YunaOfflineSync()', portal.context);
+    sync.showOfflineNotification = () => {};
+    await sync.captureAndQueueSolicitacao();
+    assert.equal(portal.gravacoes.length, 1);
+    assert.equal(portal.gravacoes[0].type, 'create_solicitacao');
+    assert.equal(portal.gravacoes[0].data.tipo, opcoes[1]);
+    assert.equal(portal.gravacoes[0].data.equipe, equipe.id);
+});
+
+test('envio offline sem armazenamento informa erro e nao fecha o formulario', async () => {
+    const portal = await criarPortal();
+    portal.preencher(opcoes[0]);
+    assert.equal(portal.context.validarESalvarPassoDetalhes(), true);
+    portal.confirmar();
+    portal.context.navigator = { onLine: false };
+    const offline = fs.readFileSync(path.join(__dirname, 'pwa-offline-sync.js'), 'utf8');
+    vm.runInContext(offline.slice(0, offline.indexOf('// Instância global')), portal.context);
+    const sync = vm.runInContext('new YunaOfflineSync()', portal.context);
+    sync.showOfflineNotification = () => assert.fail('Nao pode informar sucesso sem persistencia');
+    portal.context.fecharModal = () => assert.fail('Nao pode descartar o formulario');
+    await sync.captureAndQueueSolicitacao();
+    assert.equal(portal.gravacoes.length, 0);
+    assert.equal(portal.toasts.at(-1)[2], 'error');
+});

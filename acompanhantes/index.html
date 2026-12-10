@@ -2094,7 +2094,7 @@
     <script src="./pwa-engagement.js?v=20260511-001"></script>
 
     <!-- Phase 2: Offline Sync - Create requests offline & auto-sync -->
-    <script src="./pwa-offline-sync.js?v=20260511-002"></script>
+    <script src="./pwa-offline-sync.js?v=20261210-001"></script>
 
     <!-- Phase 4: Analytics & Engagement Metrics -->
     <script src="./pwa-analytics.js?v=20260511-001"></script>
@@ -2491,7 +2491,12 @@
                     lista.push({
                         id: doc.id,
                         nome,
-                        emoji: EMOJIS_EQUIPES_PORTAL.includes(dados.emoji) ? dados.emoji : '👥'
+                        emoji: EMOJIS_EQUIPES_PORTAL.includes(dados.emoji) ? dados.emoji : '👥',
+                        opcoesSolicitacao: Array.isArray(dados.opcoesSolicitacao)
+                            ? [...new Set(dados.opcoesSolicitacao
+                                .filter(opcao => typeof opcao === 'string' && opcao.trim())
+                                .map(opcao => opcao.trim()))]
+                            : []
                     });
                 });
                 lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -3942,8 +3947,17 @@
 
             const equipePersonalizada = obterEquipePersonalizada(equipe);
             if (equipePersonalizada) {
+                const opcoes = equipePersonalizada.opcoesSolicitacao;
                 return `
                     <div class="wizard-step-title">Detalhes da solicitação de ${escaparTextoSolicitacao(equipePersonalizada.nome)}</div>
+                    ${opcoes.length ? `
+                    <div class="form-group">
+                        <label class="form-label" for="tipo-personalizada">Tipo de Solicitação</label>
+                        <select id="tipo-personalizada" class="form-input" required>
+                            <option value="">Selecione o tipo</option>
+                            ${opcoes.map(opcao => `<option value="${escaparTextoSolicitacao(opcao)}"${solicitacaoWizardDados.tipo === opcao ? ' selected' : ''}>${escaparTextoSolicitacao(opcao)}</option>`).join('')}
+                        </select>
+                    </div>` : ''}
                     <div class="form-group">
                         <label class="form-label">Descrição da Solicitação</label>
                         <textarea id="descricao-personalizada" class="form-input" rows="3" placeholder="Descreva o que você precisa..." required>${escaparTextoSolicitacao(solicitacaoWizardDados.descricao || '')}</textarea>
@@ -4042,7 +4056,7 @@
                 </div>
                 <div class="confirmacao-linha">
                     <span class="confirmacao-chave">Tipo</span>
-                    <span class="confirmacao-valor">${solicitacaoWizardDados.tipo || '-'}</span>
+                    <span class="confirmacao-valor">${escaparTextoSolicitacao(solicitacaoWizardDados.tipo || '-')}</span>
                 </div>
                 <div class="confirmacao-linha">
                     <span class="confirmacao-chave">Prioridade</span>
@@ -4096,6 +4110,39 @@
             configurarFormulario(equipeSelecionada);
         }
 
+        function obterContextoSolicitacao() {
+            return {
+                currentUser: firebase.auth().currentUser,
+                equipeSelecionada,
+                prioridade: document.getElementById('prioridade-solicitacao')?.value ?? solicitacaoWizardDados.prioridade,
+                horarioPreferencial: document.getElementById('horario-selecionado')?.value ?? solicitacaoWizardDados.horarioPreferencial,
+                dados: solicitacaoWizardDados
+            };
+        }
+
+        function obterDadosSolicitacaoPersonalizada(equipe) {
+            const cadastro = obterEquipePersonalizada(equipe);
+            if (!cadastro) {
+                showToast('Erro', 'Equipe selecionada inválida!', 'error');
+                return null;
+            }
+
+            const tipo = cadastro.opcoesSolicitacao.length
+                ? (document.getElementById('tipo-personalizada')?.value ?? solicitacaoWizardDados.tipo ?? '')
+                : 'geral';
+            if (cadastro.opcoesSolicitacao.length && !cadastro.opcoesSolicitacao.includes(tipo)) {
+                showToast('Erro', 'Selecione um tipo de solicitação válido!', 'error');
+                return null;
+            }
+
+            const descricao = (document.getElementById('descricao-personalizada')?.value ?? solicitacaoWizardDados.descricao ?? '').trim();
+            if (!descricao) {
+                showToast('Erro', 'Descreva a sua solicitação!', 'error');
+                return null;
+            }
+            return { tipo, descricao };
+        }
+
         function validarESalvarPassoDetalhes() {
             const prioridade = document.getElementById('prioridade-solicitacao')?.value || '';
             const horarioSelecionado = document.getElementById('horario-selecionado')?.value || '';
@@ -4114,13 +4161,9 @@
             solicitacaoWizardDados.horarioPreferencial = horarioSelecionado;
 
             if (obterEquipePersonalizada(equipeSelecionada)) {
-                const descricao = document.getElementById('descricao-personalizada')?.value?.trim() || '';
-                if (!descricao) {
-                    showToast('Erro', 'Descreva a sua solicitação!', 'error');
-                    return false;
-                }
-                solicitacaoWizardDados.tipo = 'geral';
-                solicitacaoWizardDados.descricao = descricao;
+                const dados = obterDadosSolicitacaoPersonalizada(equipeSelecionada);
+                if (!dados) return false;
+                Object.assign(solicitacaoWizardDados, dados);
                 return true;
             }
 
@@ -4454,18 +4497,12 @@
                         break;
 
                     default:
-                        const descricaoPersonalizadaInput = document.getElementById('descricao-personalizada');
-                        const descricaoPersonalizada = (descricaoPersonalizadaInput?.value ?? solicitacaoWizardDados.descricao ?? '').trim();
-
-                        if (!descricaoPersonalizada) {
-                            showToast('Erro', 'Descreva a sua solicitação!', 'error');
-                            return;
-                        }
+                        const dadosPersonalizados = obterDadosSolicitacaoPersonalizada(equipePadronizada);
+                        if (!dadosPersonalizados) return;
 
                         dadosSolicitacao = {
                             ...dadosSolicitacao,
-                            tipo: 'geral',
-                            descricao: descricaoPersonalizada
+                            ...dadosPersonalizados
                         };
                         break;
                 }

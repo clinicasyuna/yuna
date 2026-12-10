@@ -69,16 +69,16 @@ class YunaOfflineSync {
    */
   async captureAndQueueSolicitacao() {
     try {
-      const currentUser = window.currentUser;
-      const equipeSelecionada = window.equipeSelecionada;
+      const contexto = window.obterContextoSolicitacao();
+      const { currentUser, equipeSelecionada, dados } = contexto;
 
       if (!currentUser || !equipeSelecionada) {
         throw new Error('Usuário não autenticado ou equipe não selecionada');
       }
 
       // Validar campos
-      const prioridade = document.getElementById('prioridade-solicitacao')?.value;
-      const horarioSelecionado = document.getElementById('horario-selecionado')?.value;
+      const prioridade = contexto.prioridade;
+      const horarioSelecionado = contexto.horarioPreferencial;
 
       if (!prioridade || !horarioSelecionado) {
         throw new Error('Campos obrigatórios não preenchidos');
@@ -87,6 +87,7 @@ class YunaOfflineSync {
       // Montar objeto solicitação
       let dadosSolicitacao = {
         equipe: equipeSelecionada.toLowerCase(),
+        tipoServico: equipeSelecionada.toLowerCase(),
         status: 'pendente',
         prioridade: prioridade,
         horarioPreferencial: horarioSelecionado,
@@ -102,8 +103,8 @@ class YunaOfflineSync {
       // Coletar dados específicos baseado na equipe
       switch (equipeSelecionada) {
         case 'manutencao':
-          const tipoManutencao = document.getElementById('tipo-manutencao')?.value;
-          const descricaoProblema = document.getElementById('descricao-problema')?.value;
+          const tipoManutencao = document.getElementById('tipo-manutencao')?.value ?? dados.tipo;
+          const descricaoProblema = document.getElementById('descricao-problema')?.value ?? dados.descricao;
           if (!tipoManutencao || !descricaoProblema) {
             throw new Error('Campos de manutenção não preenchidos');
           }
@@ -115,8 +116,8 @@ class YunaOfflineSync {
           break;
 
         case 'higienizacao':
-          const tipoHigienizacao = document.getElementById('tipo-higienizacao')?.value;
-          const observacoesHigienizacao = document.getElementById('observacoes-higienizacao')?.value || '';
+          const tipoHigienizacao = document.getElementById('tipo-higienizacao')?.value ?? dados.tipo;
+          const observacoesHigienizacao = document.getElementById('observacoes-higienizacao')?.value ?? dados.observacoes ?? '';
           if (!tipoHigienizacao) {
             throw new Error('Tipo de higienização não selecionado');
           }
@@ -128,8 +129,8 @@ class YunaOfflineSync {
           break;
 
         case 'hotelaria':
-          const tipoHotelaria = document.getElementById('tipo-hotelaria')?.value;
-          const detalhesHotelaria = document.getElementById('detalhes-hotelaria')?.value;
+          const tipoHotelaria = document.getElementById('tipo-hotelaria')?.value ?? dados.tipo;
+          const detalhesHotelaria = document.getElementById('detalhes-hotelaria')?.value ?? dados.detalhes;
           if (!tipoHotelaria || !detalhesHotelaria) {
             throw new Error('Campos de hotelaria não preenchidos');
           }
@@ -141,18 +142,22 @@ class YunaOfflineSync {
           break;
 
         default:
-          throw new Error('Equipe inválida');
+          const dadosPersonalizados = window.obterDadosSolicitacaoPersonalizada(equipeSelecionada);
+          if (!dadosPersonalizados) return;
+          dadosSolicitacao = { ...dadosSolicitacao, ...dadosPersonalizados };
+          break;
       }
 
       // Adicionar à fila de sincronização
-      if (window.yunaPersistence) {
-        await window.yunaPersistence.addPendingAction({
-          type: 'create_solicitacao',
-          data: dadosSolicitacao,
-          createdAt: new Date().toISOString(),
-          retries: 0
-        });
+      if (!window.yunaPersistence) {
+        throw new Error('Armazenamento offline indisponível');
       }
+      await window.yunaPersistence.addPendingAction({
+        type: 'create_solicitacao',
+        data: dadosSolicitacao,
+        createdAt: new Date().toISOString(),
+        retries: 0
+      });
 
       // Notificar usuário
       this.showOfflineNotification(equipeSelecionada);
@@ -168,7 +173,7 @@ class YunaOfflineSync {
       if (window.showToast) {
         window.showToast(
           'Erro',
-          'Erro ao processar solicitação offline: ' + error.message,
+          'Não foi possível salvar a solicitação offline. Reconecte e tente novamente.',
           'error'
         );
       }
