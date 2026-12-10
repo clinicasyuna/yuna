@@ -22,6 +22,14 @@ Acompanhe continuamente:
 - Qualidade da resposta (avaliacoes, quando disponivel).
 
 ## 5. Gestao de usuarios
+Para cadastrar um usuario de equipe, abra **Mais opcoes > Criar Usuario** e
+selecione **Usuario de Equipe**. O campo **Equipe** lista as equipes padrao e
+as equipes personalizadas ativas. Se aparecer um aviso de falha na atualizacao
+e a equipe desejada nao estiver na lista, nao escolha outra: verifique a
+conexao e reabra o cadastro para tentar novamente.
+O cadastro tambem verifica se o e-mail ja esta em uso. Se a consulta falhar,
+nenhuma conta sera criada nessa tentativa.
+
 1. Abra Gerenciar Usuarios.
 2. Revise tipo de acesso (Equipe/Admin).
 3. Edite dados quando necessario.

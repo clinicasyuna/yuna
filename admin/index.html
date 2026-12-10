@@ -842,12 +842,13 @@
                 </div>
                 <div class="form-group hidden" id="campo-equipe">
                     <label for="usuario-equipe">Equipe</label>
-                    <select id="usuario-equipe" class="form-input" title="Selecione a equipe">
+                    <select id="usuario-equipe" class="form-input" title="Selecione a equipe" aria-describedby="usuario-equipe-status">
                         <option value="">Selecione a equipe</option>
                         <option value="manutencao">🔧 Manutenção</option>
                         <option value="higienizacao">🧽 Higienização</option>
                         <option value="hotelaria">🏨 Hotelaria</option>
                     </select>
+                    <small id="usuario-equipe-status" role="status"></small>
                 </div>
                 <div class="form-group hidden" id="campo-quarto">
                     <label for="usuario-quarto">Número do Quarto</label>
@@ -1100,11 +1101,11 @@
     <!-- <script src="audit-system.js?v=20260114-001"></script> -->
     
     <!-- Script principal DEVE vir ANTES das permissões -->
-    <script src="admin-panel.js?v=20261209-equipes-001"></script>
+    <script src="admin-panel.js?v=20261210-cadastro-001"></script>
     
     <!-- Script de permissões após principal -->
     <script src="admin-permissions.js?v=20261208-solicitacoes-001"></script>
-    <script src="equipes-dinamicas.js?v=20261209-001"></script>
+    <script src="equipes-dinamicas.js?v=20261210-cadastro-001"></script>
     <script src="push-notifications.js?v=20260507-001"></script>
     
     <!-- AUDITORIA ATIVA (05/05/2026) -->

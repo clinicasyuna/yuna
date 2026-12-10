@@ -754,56 +754,22 @@ window.alterarTipoUsuario = function() {
     const usuarioEquipeSelect = document.getElementById('usuario-equipe');
     const usuarioQuartoInput = document.getElementById('usuario-quarto');
     
-    if (!tipoSelect || !campoEquipe) {
+    if (!tipoSelect || !campoEquipe || !campoQuarto || !usuarioEquipeSelect || !usuarioQuartoInput) {
         console.error('[ERRO] alterarTipoUsuario: elementos não encontrados');
         return;
     }
     
-    const tipo = tipoSelect.value;
-    debugLog('[DEBUG] alterarTipoUsuario: tipo selecionado =', tipo);
-    
-    if (tipo === 'equipe') {
-        // Mostrar campo de equipe e torná-lo obrigatório
-        campoEquipe.style.display = 'block';
-        if (campoQuarto) campoQuarto.style.display = 'none';
-        
-        if (usuarioEquipeSelect) {
-            usuarioEquipeSelect.required = true;
-        }
-        if (usuarioQuartoInput) {
-            usuarioQuartoInput.required = false;
-            usuarioQuartoInput.value = '';
-        }
-        debugLog('[DEBUG] alterarTipoUsuario: mostrando campo equipe');
-        
-    } else if (tipo === 'acompanhante') {
-        // Mostrar campo de quarto e torná-lo obrigatório
-        if (campoQuarto) campoQuarto.style.display = 'block';
-        campoEquipe.style.display = 'none';
-        
-        if (usuarioQuartoInput) {
-            usuarioQuartoInput.required = true;
-        }
-        if (usuarioEquipeSelect) {
-            usuarioEquipeSelect.required = false;
-            usuarioEquipeSelect.value = '';
-        }
-        debugLog('[DEBUG] alterarTipoUsuario: mostrando campo quarto para acompanhante');
-        
-    } else {
-        // Ocultar ambos os campos
-        campoEquipe.style.display = 'none';
-        if (campoQuarto) campoQuarto.style.display = 'none';
-        
-        if (usuarioEquipeSelect) {
-            usuarioEquipeSelect.required = false;
-            usuarioEquipeSelect.value = '';
-        }
-        if (usuarioQuartoInput) {
-            usuarioQuartoInput.required = false;
-            usuarioQuartoInput.value = '';
-        }
-        debugLog('[DEBUG] alterarTipoUsuario: ocultando campos equipe e quarto');
+    const ehEquipe = tipoSelect.value === 'equipe';
+    const ehAcompanhante = tipoSelect.value === 'acompanhante';
+    campoEquipe.classList.toggle('hidden', !ehEquipe);
+    campoQuarto.classList.toggle('hidden', !ehAcompanhante);
+    usuarioEquipeSelect.required = ehEquipe;
+    usuarioQuartoInput.required = ehAcompanhante;
+    if (!ehEquipe) usuarioEquipeSelect.value = '';
+    if (!ehAcompanhante) usuarioQuartoInput.value = '';
+
+    if (ehEquipe) {
+        return window.carregarEquipes(true);
     }
 };
 
@@ -957,77 +923,14 @@ window.forcarAtualizacaoUsuario = async function() {
     }
 };
 
-// Função para verificar se email já existe em qualquer coleção
 async function verificarEmailExistente(email, excludeUserId = null) {
-    try {
-        debugLog('[DEBUG] verificarEmailExistente: verificando email:', email, 'excluindo userId:', excludeUserId);
-        
-        if (!email || !email.trim()) {
-            debugLog('[DEBUG] Email vazio ou inválido');
-            return false;
-        }
-
-        if (!window.db) {
-            console.error('[ERRO] Firestore não inicializado');
-            return false;
-        }
-        
-        // Verificar em todas as coleções de usuários
-        debugLog('[DEBUG] Executando queries em paralelo...');
-        const [adminSnapshot, equipeSnapshot, acompanhantesSnapshot] = await Promise.all([
-            window.db.collection('usuarios_admin').where('email', '==', email.trim()).get(),
-            window.db.collection('usuarios_equipe').where('email', '==', email.trim()).get(),
-            window.db.collection('usuarios_acompanhantes').where('email', '==', email.trim()).get()
-        ]);
-
-        // Filtrar resultados para excluir o userId especificado
-        const adminDocs = adminSnapshot.docs.filter(doc => !excludeUserId || doc.id !== excludeUserId);
-        const equipeDocs = equipeSnapshot.docs.filter(doc => !excludeUserId || doc.id !== excludeUserId);
-        const acompanhantesDocs = acompanhantesSnapshot.docs.filter(doc => !excludeUserId || doc.id !== excludeUserId);
-
-        const existeAdmin = adminDocs.length > 0;
-        const existeEquipe = equipeDocs.length > 0;
-        const existeAcompanhante = acompanhantesDocs.length > 0;
-
-        debugLog('[DEBUG] verificarEmailExistente: resultados:', {
-            existeAdmin,
-            existeEquipe, 
-            existeAcompanhante,
-            emailVerificado: email,
-            excludeUserId,
-            adminCount: adminDocs.length,
-            equipeCount: equipeDocs.length,
-            acompanhanteCount: acompanhantesDocs.length
-        });
-
-        if (existeAdmin) {
-            console.log('📧 Email encontrado em usuarios_admin:', adminDocs[0].data());
-            return true;
-        }
-        
-        if (existeEquipe) {
-            console.log('📧 Email encontrado em usuarios_equipe:', equipeDocs[0].data());
-            return true;
-        }
-        
-        if (existeAcompanhante) {
-            console.log('📧 Email encontrado em usuarios_acompanhantes:', acompanhantesDocs[0].data());
-            return true;
-        }
-
-        debugLog('[DEBUG] Email não encontrado em nenhuma coleção (ou apenas no usuário excluído)');
-        return false;
-
-    } catch (error) {
-        console.error('[ERRO] verificarEmailExistente:', error);
-        debugLog('[ERRO] Detalhes do erro:', {
-            message: error.message,
-            code: error.code,
-            stack: error.stack
-        });
-        // Em caso de erro, retornar false para não bloquear desnecessariamente
-        return false;
-    }
+    const colecoes = ['usuarios_acompanhantes', 'usuarios_equipe'];
+    // Equipes podem consultar duplicidades no pré-cadastro, mas não listar administradores.
+    if ((window.usuarioAdmin?.role || window.userRole) !== 'equipe') colecoes.push('usuarios_admin');
+    const resultados = await Promise.all(colecoes.map(colecao =>
+        window.db.collection(colecao).where('email', '==', email.trim()).get({ source: 'server' })
+    ));
+    return resultados.some(snapshot => snapshot.docs.some(doc => doc.id !== excludeUserId));
 }
 
 // Função para diagnosticar problemas de autenticação e permissões
@@ -2568,6 +2471,7 @@ window.showCreateUserModal = function() {
             if (userRole === 'super_admin' || podeCriarAcompanhantes) {
                 tipoSelect.innerHTML += '<option value="acompanhante">👨‍👩‍👧‍👦 Acompanhante</option>';
             }
+            window.alterarTipoUsuario();
             
             debugLog('[DEBUG] Opções personalizadas baseadas em permissões:', {
                 super_admin: userRole === 'super_admin',
@@ -2693,7 +2597,8 @@ window.criarNovoUsuario = async function() {
                 }
             }
             
-            showToast('Aviso', 'Não foi possível verificar se o email já existe. Tentando criar mesmo assim...', 'warning');
+            showToast('Erro', 'Não foi possível verificar o e-mail. O usuário não foi criado. Tente novamente.', 'error');
+            return;
         }
         
         // Desabilitar botão durante criação
@@ -2905,11 +2810,11 @@ window.criarNovoUsuario = async function() {
             console.log('✅ Sessão do administrador mantida ativa');
         }
         
-        showToast('Sucesso', `${tipo === 'admin' ? 'Administrador' : 'Usuário de equipe'} criado com sucesso!`, 'success');
+        showToast('Sucesso', 'Usuário criado com sucesso!', 'success');
         
         // Limpar formulário
         document.getElementById('form-novo-usuario').reset();
-        document.getElementById('campo-equipe').style.display = 'none';
+        window.alterarTipoUsuario();
         
         // Fechar modal
         window.closeCreateUserModal();
@@ -12088,27 +11993,6 @@ async function cadastrarAcompanhante() {
         }
         
         showToast('Erro', mensagem, 'error');
-    }
-}
-
-// Função para verificar se email já existe
-async function verificarEmailExistente(email) {
-    try {
-        // Verificar em acompanhantes
-        const acompSnap = await window.db.collection('usuarios_acompanhantes')
-            .where('email', '==', email).get();
-        
-        if (!acompSnap.empty) return true;
-
-        // Verificar em equipe
-        const equipeSnap = await window.db.collection('usuarios_equipe')
-            .where('email', '==', email).get();
-        
-        return !equipeSnap.empty;
-
-    } catch (error) {
-        console.error('[ERRO] verificarEmailExistente:', error);
-        return false;
     }
 }
 

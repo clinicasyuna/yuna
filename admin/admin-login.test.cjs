@@ -6,6 +6,30 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, 'admin-panel.js'), 'utf8').replace(/\r\n/g, '\n');
 
+test('cadastro verifica também e-mails de administradores sem confundir falha de leitura com disponibilidade', async () => {
+    const window = {
+        userRole: 'super_admin',
+        db: { collection: nome => ({ where: (campo, operador, valor) => ({
+            get: async () => {
+                if (nome === 'usuarios_admin' && window.userRole === 'equipe') throw Error('Acesso negado');
+                if (valor === 'offline@example.invalid') throw Error('Offline');
+                const existe = nome === 'usuarios_admin' && valor === 'admin@example.invalid';
+                return { docs: existe ? [{ id: 'admin' }] : [], empty: !existe };
+            }
+        }) }) }
+    };
+    const context = vm.createContext({ window });
+    const definicoes = source.match(/^async function verificarEmailExistente\([^\n]*\n[\s\S]*?^}/gm);
+    vm.runInContext(definicoes.join('\n'), context);
+    const verificar = context.verificarEmailExistente;
+    assert.equal(await verificar('admin@example.invalid'), true);
+    assert.equal(await verificar('admin@example.invalid', 'admin'), false);
+    await assert.rejects(verificar('offline@example.invalid'), /Offline/);
+
+    window.userRole = 'equipe';
+    assert.equal(await verificar('livre@example.invalid'), false);
+});
+
 function between(start, end, from = 0) {
     const first = source.indexOf(start, from);
     const last = source.indexOf(end, first + start.length);

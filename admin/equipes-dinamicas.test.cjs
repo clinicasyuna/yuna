@@ -107,11 +107,60 @@ test('usuario sem permissao nao cria equipe', async () => {
 });
 
 test('falha de leitura no Firestore mantem as equipes padrao', async () => {
-    const { window } = carregarModulo({ falharLeitura: true });
+    const { window, campos } = carregarModulo({ falharLeitura: true });
+    campos['usuario-equipe-status'] = { textContent: '' };
 
     const equipes = await window.carregarEquipes(true);
 
     assert.equal(equipes.map(equipe => equipe.id).join(), 'manutencao,higienizacao,hotelaria');
+    assert.match(campos['usuario-equipe-status'].textContent, /Não foi possível/);
+});
+
+test('cadastro mostra e exige apenas o campo do tipo escolhido e atualiza as equipes', async () => {
+    const { window, campos, store, context } = carregarModulo();
+    const painel = fs.readFileSync(path.join(__dirname, 'admin-panel.js'), 'utf8');
+    const campoOculto = () => {
+        const classes = new Set(['hidden']);
+        return { style: {}, classList: {
+            toggle: (classe, ocultar) => ocultar ? classes.add(classe) : classes.delete(classe),
+            contains: classe => classes.has(classe)
+        }};
+    };
+    const tipo = campos['usuario-tipo'] = { value: '' };
+    const grupoEquipe = campos['campo-equipe'] = campoOculto();
+    const grupoQuarto = campos['campo-quarto'] = campoOculto();
+    const equipe = campos['usuario-equipe'] = {
+        value: '', options: [{ value: '', outerHTML: '<option value="">Selecione a equipe</option>' }]
+    };
+    const quarto = campos['usuario-quarto'] = { value: '' };
+    context.debugLog = () => {};
+    vm.runInContext(painel.slice(painel.indexOf('window.alterarTipoUsuario ='), painel.indexOf('// Função para limpar completamente')), context);
+
+    await window.carregarEquipes(true);
+    store.logistica = { nome: 'Logística', ativo: true };
+    tipo.value = 'equipe';
+    await window.alterarTipoUsuario();
+    assert.equal(grupoEquipe.classList.contains('hidden'), false);
+    assert.equal(equipe.required, true);
+    assert.match(equipe.innerHTML, /value="logistica"/);
+    assert.equal(grupoQuarto.classList.contains('hidden'), true);
+
+    equipe.value = 'logistica';
+    tipo.value = 'acompanhante';
+    await window.alterarTipoUsuario();
+    assert.equal(grupoQuarto.classList.contains('hidden'), false);
+    assert.equal(quarto.required, true);
+    assert.equal(grupoEquipe.classList.contains('hidden'), true);
+    assert.equal(equipe.required, false);
+    assert.equal(equipe.value, '');
+
+    quarto.value = '101';
+    tipo.value = 'admin';
+    await window.alterarTipoUsuario();
+    assert.equal(grupoEquipe.classList.contains('hidden'), true);
+    assert.equal(grupoQuarto.classList.contains('hidden'), true);
+    assert.equal(quarto.required, false);
+    assert.equal(quarto.value, '');
 });
 
 test('exibe solicitacoes de Enfermagem/Nutricao e restringe a conta ao proprio departamento', async () => {

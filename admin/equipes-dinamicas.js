@@ -184,11 +184,17 @@
             return Promise.resolve(obterEquipes());
         }
         if (carregando) return carregando;
-        if (!window.db) return Promise.resolve(obterEquipes());
+        const status = document.getElementById('usuario-equipe-status');
+        const aviso = 'Não foi possível atualizar as equipes. A lista pode estar incompleta. Selecione novamente o tipo Usuário de Equipe para tentar de novo.';
+        if (!window.db) {
+            if (status) status.textContent = aviso;
+            return Promise.resolve(obterEquipes());
+        }
 
+        if (status) status.textContent = 'Atualizando equipes…';
         carregando = (async () => {
             try {
-                const snapshot = await window.db.collection(COLECAO).get();
+                const snapshot = await window.db.collection(COLECAO).get({ source: 'server' });
                 const lista = [];
                 snapshot.forEach(doc => {
                     const equipe = normalizarEquipe(doc.id, doc.data());
@@ -199,9 +205,11 @@
                 ultimaCarga = Date.now();
                 salvarCache();
                 popularSelectsEquipes();
+                if (status) status.textContent = '';
             } catch (erro) {
                 // Sem permissão (regras não publicadas) ou offline: segue com padrão + cache
                 console.warn('[EQUIPES] Não foi possível carregar equipes personalizadas:', erro && erro.message);
+                if (status) status.textContent = aviso;
                 ultimaCarga = Date.now() - CACHE_TTL_MS + RETRY_APOS_FALHA_MS;
             } finally {
                 carregando = null;
