@@ -35,6 +35,15 @@ nenhuma conta sera criada nessa tentativa.
 3. Edite dados quando necessario.
 4. Remova ou desative perfis indevidos.
 
+### Alterar a senha de outra conta
+O **Super Administrador** ativo pode definir uma nova senha em **Gerenciar
+Usuarios > Editar > Alterar Senha**, inclusive para contas de Supervisor.
+Para um acompanhante, use **Acompanhantes > Editar > Alterar senha da conta**.
+A conta precisa existir no Firebase Authentication. Confirme o e-mail exibido
+antes de prosseguir. Por seguranca, a operacao exige login feito nos ultimos
+cinco minutos; se necessario, saia e entre novamente. A senha anterior deixa
+de funcionar, sem excluir a conta nem enviar e-mail de recuperacao.
+
 ### Supervisor
 Somente um **Super Administrador** pode criar ou atribuir este perfil. Em
 **Mais opcoes > Criar Usuario**, selecione **Supervisor**. Para uma conta

@@ -6,7 +6,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <meta name="cache-version" content="20261211-supervisor-004">
+    <meta name="cache-version" content="20261211-senhas-001">
     <title>Yuna Solicite - Painel Administrativo</title>
     <link rel="icon" type="image/x-icon" href="../favicon.ico">
     
@@ -273,7 +273,7 @@
     <script>
         (function() {
             try {
-                const EXPECTED = '20261211-supervisor-004';
+                const EXPECTED = '20261211-senhas-001';
                 const meta = document.querySelector('meta[name="cache-version"]');
                 const pageVersion = meta ? meta.getAttribute('content') : '';
                 const alreadyForced = sessionStorage.getItem('yuna:forcedReload') === '1';
@@ -1103,7 +1103,7 @@
     <!-- <script src="audit-system.js?v=20261211-supervisor-001"></script> -->
     
     <!-- Script principal DEVE vir ANTES das permissões -->
-    <script src="admin-panel.js?v=20261211-supervisor-002"></script>
+    <script src="admin-panel.js?v=20261211-senhas-001"></script>
     
     <!-- Script de permissões após principal -->
     <script src="admin-permissions.js?v=20261211-supervisor-001"></script>
@@ -1161,6 +1161,7 @@
                         <label class="form-label">Nova Senha (deixe em branco para manter atual)</label>
                         <input type="password" id="edit-acomp-senha" class="form-input" minlength="6" placeholder="Nova senha (opcional)" autocomplete="new-password" title="Nova senha (opcional)">
                     </div>
+                    <button type="button" class="btn btn-secondary hidden" id="edit-acomp-alterar-senha">🔑 Alterar senha da conta</button>
                     <div class="modal-actions">
                         <button type="button" class="btn btn-secondary" onclick="fecharModalEditarAcompanhante()">
                             <i class="fas fa-times"></i> Cancelar

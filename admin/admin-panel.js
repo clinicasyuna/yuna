@@ -4315,8 +4315,8 @@ window.abrirModalAlterarSenha = async function(userId, collection) {
                 </div>
                 
                 <div style="background: #f3f4f6; padding: 16px; border-radius: 8px; margin-bottom: 20px;">
-                    <p style="margin: 0; color: #6b7280; font-size: 14px;"><strong>Usuário:</strong> ${userData.nome}</p>
-                    <p style="margin: 4px 0 0 0; color: #6b7280; font-size: 14px;"><strong>Email:</strong> ${userData.email}</p>
+                    <p style="margin: 0; color: #6b7280; font-size: 14px;"><strong>Usuário:</strong> ${escaparTextoSolicitacao(userData.nome)}</p>
+                    <p style="margin: 4px 0 0 0; color: #6b7280; font-size: 14px;"><strong>Email:</strong> ${escaparTextoSolicitacao(userData.email)}</p>
                 </div>
                 
                 <div style="margin-bottom: 16px;">
@@ -4337,7 +4337,7 @@ window.abrirModalAlterarSenha = async function(userId, collection) {
                             style="padding: 10px 20px; border: 1px solid #d1d5db; background: white; color: #374151; border-radius: 6px; cursor: pointer;">
                         Cancelar
                     </button>
-                    <button onclick="confirmarAlteracaoSenhaAdmin('${userId}', '${userData.email}')" 
+                    <button type="button" data-confirmar-senha
                             style="padding: 10px 20px; border: none; background: #ef4444; color: white; border-radius: 6px; cursor: pointer;">
                         🔑 Alterar Senha
                     </button>
@@ -4345,6 +4345,9 @@ window.abrirModalAlterarSenha = async function(userId, collection) {
             </div>
         `;
         
+        const confirmar = senhaModal.querySelector('[data-confirmar-senha]');
+        const uidAlvo = collection === 'usuarios_acompanhantes' ? userData.uid || userId : userId;
+        confirmar.onclick = () => window.confirmarAlteracaoSenhaAdmin(uidAlvo, userData.email, confirmar);
         document.body.appendChild(senhaModal);
         
         // Focar no primeiro campo
@@ -4359,7 +4362,7 @@ window.abrirModalAlterarSenha = async function(userId, collection) {
 };
 
 // Função para confirmar alteração de senha pelo admin
-window.confirmarAlteracaoSenhaAdmin = async function(userId, userEmail) {
+window.confirmarAlteracaoSenhaAdmin = async function(userId, userEmail, botao) {
     if (!await autorizarGestaoContaJS(u => u?.role === 'super_admin')) return;
     try {
         const novaSenha = document.getElementById('nova-senha-admin').value;
@@ -4381,75 +4384,35 @@ window.confirmarAlteracaoSenhaAdmin = async function(userId, userEmail) {
             return;
         }
 
-        // Confirmar ação com aviso importante
-        const confirmacao = confirm(
-            `⚠️ ATENÇÃO - LIMITAÇÃO DO FIREBASE ⚠️\n\n` +
-            `Email: ${userEmail}\n\n` +
-            `⚠️ IMPORTANTE: Devido às limitações de segurança do Firebase, não é possível alterar a senha de outro usuário diretamente pelo painel web.\n\n` +
-            `🔹 OPÇÃO 1 (Recomendada): Será enviado um email de redefinição de senha para o usuário.\n\n` +
-            `🔹 OPÇÃO 2: Você pode deletar e recriar o usuário com a nova senha.\n\n` +
-            `Deseja enviar o email de redefinição de senha?`
-        );
-        
-        if (!confirmacao) return;
-
-        // Desabilitar botão para evitar cliques duplos
-        const botao = event.target;
+        if (!confirm(`Alterar agora a senha de ${userEmail}? A senha anterior deixará de funcionar.`)) return;
         botao.disabled = true;
-        botao.textContent = 'Enviando email...';
-
-        // Enviar email de redefinição de senha
-        await window.auth.sendPasswordResetEmail(userEmail);
-        
-        showToast('Sucesso', `✅ Email de redefinição enviado para ${userEmail}\n\nO usuário deve verificar a caixa de entrada e seguir as instruções para criar uma nova senha.`, 'success');
-        
-        console.log(`[INFO] Email de redefinição de senha enviado para: ${userEmail}`);
-        
-        // Registrar na auditoria
-        if (window.registrarLogAuditoria) {
-            window.registrarLogAuditoria('PASSWORD_RESET_EMAIL_SENT', {
-                targetUserId: userId,
-                targetUserEmail: userEmail,
-                method: 'admin_initiated',
-                timestamp: new Date().toISOString()
-            });
+        botao.textContent = 'Alterando...';
+        const projectId = window.auth.app.options.projectId;
+        const token = await window.auth.currentUser.getIdToken();
+        const resposta = await fetch(`https://southamerica-east1-${projectId}.cloudfunctions.net/alterarSenhaUsuario`, {
+            method: 'POST', redirect: 'error',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ data: { userId, email: userEmail, novaSenha } })
+        });
+        const resultado = await resposta.json();
+        if (!resposta.ok || resultado.result?.alterada !== true) {
+            const erro = new Error('Alteração não confirmada');
+            erro.code = resultado.error?.status;
+            throw erro;
         }
-        
-        // Mostrar instruções adicionais
-        setTimeout(() => {
-            alert(
-                `📧 Email de Redefinição Enviado!\n\n` +
-                `Para: ${userEmail}\n\n` +
-                `INSTRUÇÕES PARA O USUÁRIO:\n` +
-                `1. Verificar a caixa de entrada (e spam)\n` +
-                `2. Clicar no link do email\n` +
-                `3. Definir a nova senha\n` +
-                `4. Fazer login com a nova senha\n\n` +
-                `⏱️ O link expira em 1 hora.\n\n` +
-                `ALTERNATIVA:\n` +
-                `Se o usuário não receber o email, você pode deletá-lo e criar novamente com a senha desejada.`
-            );
-        }, 1000);
-        
+        showToast('Sucesso', 'Senha alterada no Firebase Authentication.', 'success');
         fecharModalAlterarSenha();
-        
     } catch (error) {
-        console.error('[ERRO] Erro ao enviar email de redefinição:', error);
-        
-        let mensagem = 'Erro ao enviar email de redefinição.';
-        if (error.code === 'auth/user-not-found') {
-            mensagem = '❌ Usuário não encontrado no Firebase Authentication.\n\nSOLUÇÃO: Este usuário precisa ser criado novamente no sistema de autenticação.';
-        } else if (error.code === 'auth/invalid-email') {
-            mensagem = '❌ Email inválido.';
-        } else if (error.code === 'auth/too-many-requests') {
-            mensagem = '⏳ Muitas tentativas. Aguarde alguns minutos e tente novamente.';
-        }
-        
-        showToast('Erro', mensagem, 'error');
-        alert(mensagem + '\n\nPara resolver: Delete o usuário e crie novamente com a senha correta.');
-        
-        // Reabilitar botão
-        const botao = event.target;
+        console.error('[SENHA] Alteração não confirmada:', error.code);
+        const mensagens = {
+            UNAUTHENTICATED: 'Entre novamente no painel e tente em até cinco minutos.',
+            NOT_FOUND: 'Conta não encontrada no serviço de autenticação.',
+            PERMISSION_DENIED: 'Operação permitida apenas a super administradores ativos.',
+            INVALID_ARGUMENT: 'Confira a nova senha e a política de senhas do projeto.',
+            FAILED_PRECONDITION: 'O e-mail do cadastro não corresponde à conta de autenticação.'
+        };
+        showToast('Erro', mensagens[error.code] || 'O serviço não confirmou a alteração de senha.', 'error');
+    } finally {
         if (botao) {
             botao.disabled = false;
             botao.textContent = '🔑 Alterar Senha';
@@ -12282,6 +12245,11 @@ async function editarAcompanhante(acompanhanteId) {
         document.getElementById('edit-acomp-email').value = acompanhante.email || '';
         document.getElementById('edit-acomp-quarto').value = acompanhante.quarto || '';
         document.getElementById('edit-acomp-senha').value = ''; // Sempre vazio por segurança
+        const trocaDireta = window.usuarioAdmin?.role === 'super_admin';
+        document.getElementById('edit-acomp-senha').parentElement.classList.toggle('hidden', trocaDireta);
+        const alterarSenha = document.getElementById('edit-acomp-alterar-senha');
+        alterarSenha.classList.toggle('hidden', !trocaDireta);
+        alterarSenha.onclick = trocaDireta ? () => window.abrirModalAlterarSenha(acompanhanteId, 'usuarios_acompanhantes') : null;
         
         // Mostrar o modal
         const modalToShow = document.getElementById('modal-editar-acompanhante');

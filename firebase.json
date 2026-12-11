@@ -1,7 +1,8 @@
 {
-  "functions": {
-    "source": "functions"
-  },
+  "functions": [
+    { "source": "functions", "codebase": "default" },
+    { "source": "functions-contas", "codebase": "contas" }
+  ],
   "firestore": {
     "rules": "firestore.rules"
   },

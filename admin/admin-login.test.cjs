@@ -271,6 +271,36 @@ test('chamadas administrativas diretas do Supervisor são negadas antes de consu
     assert.deepEqual(errors, []);
 });
 
+test('super admin altera senha pelo serviço autenticado e não anuncia sucesso quando a sessão expira', async () => {
+    const { context, elements, toasts, user } = createPanel();
+    context.window.db = { collection: () => ({ doc: () => ({ get: async () => ({
+        exists: true, data: () => ({ role: 'super_admin', ativo: true })
+    }) }) }) };
+    context.window.auth.app = { options: { projectId: 'demo-teste' } };
+    user.getIdToken = async () => 'ficticio';
+    const novaSenha = 'senha-de-teste';
+    for (const id of ['nova-senha-admin', 'confirmar-senha-admin']) elements.set(id, { value: novaSenha });
+    context.confirm = () => true;
+    let fechados = 0;
+    context.fecharModalAlterarSenha = () => { fechados++; };
+    let ok = false;
+    context.fetch = async (url, opts) => {
+        assert.equal(url, 'https://southamerica-east1-demo-teste.cloudfunctions.net/alterarSenhaUsuario');
+        assert.equal(opts.headers.Authorization, 'Bearer ficticio');
+        assert.deepEqual(JSON.parse(opts.body).data, { userId: 'alvo', email: 'alvo@example.invalid', novaSenha });
+        return { ok, json: async () => ok ? { result: { alterada: true } } : { error: { status: 'UNAUTHENTICATED' } } };
+    };
+    carregarFuncoes(context, 'confirmarAlteracaoSenhaAdmin');
+    const botao = {};
+    for (const sucesso of [false, true]) {
+        ok = sucesso;
+        await context.window.confirmarAlteracaoSenhaAdmin('alvo', 'alvo@example.invalid', botao);
+        assert.equal(botao.disabled, false);
+        assert.equal(fechados, sucesso ? 1 : 0);
+        assert.equal(toasts.at(-1)[2], sucesso ? 'success' : 'error');
+    }
+});
+
 test('menu do Supervisor identifica o perfil e permite trocar apenas a senha da sessão', async () => {
     const { context, profile, user, elements, errors } = createPanel();
     profile.role = 'gestor_operacional';
