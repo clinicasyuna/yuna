@@ -228,18 +228,10 @@
         }
     }
 
-    function obterUsuarioAdmin() {
-        try {
-            return window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
-        } catch (e) {
-            return {};
-        }
-    }
-
     function podeCriarEquipes() {
-        const usuario = obterUsuarioAdmin();
-        const role = window.userRole || usuario.role;
-        if (role === 'super_admin') return true;
+        const usuario = window.usuarioAdmin;
+        if (!usuario?.uid || usuario.uid !== window.auth?.currentUser?.uid || usuario.ativo !== true) return false;
+        if (usuario.role === 'super_admin') return true;
         return typeof window.temPermissaoJS === 'function' && window.temPermissaoJS(usuario, 'create_users') === true;
     }
 

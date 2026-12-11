@@ -31,9 +31,33 @@ O cadastro tambem verifica se o e-mail ja esta em uso. Se a consulta falhar,
 nenhuma conta sera criada nessa tentativa.
 
 1. Abra Gerenciar Usuarios.
-2. Revise tipo de acesso (Equipe/Admin).
+2. Revise o tipo de acesso e o nivel do perfil.
 3. Edite dados quando necessario.
 4. Remova ou desative perfis indevidos.
+
+### Supervisor
+Somente um **Super Administrador** pode criar ou atribuir este perfil. Em
+**Mais opcoes > Criar Usuario**, selecione **Supervisor**. Para uma conta
+existente, abra **Gerenciar Usuarios > Editar**, selecione o tipo de acesso
+**Administrador** e o nivel **Supervisor**. Nao selecione um departamento.
+No painel o nome exibido e **Supervisor**; no Firestore a chave desse mesmo
+perfil e `gestor_operacional`, na colecao `usuarios_admin`.
+
+- O Supervisor acompanha todas as filas, inclusive de equipes personalizadas.
+  No chamado pendente pode iniciar o atendimento. Durante o atendimento pode
+  pausar o SLA com motivo e retoma-lo. Pode finalizar ou cancelar um chamado
+  aberto, mas nao reabrir nem excluir um chamado encerrado.
+- Ao finalizar, pode informar a solucao e selecionar evidencias. O fluxo atual
+  registra os metadados dos arquivos; nao faz upload do conteudo para Storage.
+- Em **Relatorios**, pode consultar, imprimir e exportar solicitacoes para
+  Excel. Nao tem acesso ao painel de auditoria nem pode alterar avaliacoes.
+- Em **Mais opcoes > Alterar Senha**, pode trocar apenas a propria senha,
+  confirmando a senha atual. Nao pode gerenciar equipes, logins ou acompanhantes
+  nem iniciar a redefinicao de senha de outra pessoa pelo painel.
+
+As regras Firestore protegem os documentos e as alteracoes de perfil. Elas nao
+desativam as APIs publicas de autocadastro ou recuperacao de senha do Firebase
+Authentication. Criar uma conta no Auth nao atribui o perfil Supervisor.
 
 ## 6. Governanca de solicitacoes
 - Validar distribuicao adequada entre equipes.
@@ -71,6 +95,6 @@ Em falha de acesso ou comportamento anormal:
 O uso consistente deste manual melhora rastreabilidade, tempo de resposta e qualidade do atendimento.
 
 ---
-Versao: 1.1
-Data: 21/05/2026
+Versao: 1.2
+Data: 11/12/2026
 Sistema: YUNA - Manual do Administrador

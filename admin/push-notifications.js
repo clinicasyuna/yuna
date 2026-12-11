@@ -58,6 +58,14 @@
         };
     }
 
+    async function podeRegistrarPush(user) {
+        if (!user || user.uid !== window.auth?.currentUser?.uid) return false;
+        const perfil = window.usuarioAdmin?.uid === user.uid
+            ? window.usuarioAdmin
+            : await window.verificarUsuarioAdminJS(user);
+        return perfil?.ativo === true && ['admin', 'super_admin', 'equipe'].includes(perfil.role);
+    }
+
     function notificarUsuario(titulo, mensagem, tipo) {
         if (typeof window.showToast === 'function') {
             window.showToast(titulo, mensagem, tipo || 'warning');
@@ -186,6 +194,10 @@
     }
 
     async function ativarNotificacoesPush() {
+        if (!await podeRegistrarPush(window.auth?.currentUser)) {
+            notificarUsuario('Notificações', 'Push indisponível para este perfil.', 'warning');
+            return null;
+        }
         const permissao = Notification.permission === 'granted'
             ? 'granted'
             : await Notification.requestPermission();
@@ -280,6 +292,10 @@
         if (!user) {
             removerBannerPermissao();
             await removerTokenPushRegistrado();
+            return;
+        }
+        if (!await podeRegistrarPush(user)) {
+            removerBannerPermissao();
             return;
         }
 

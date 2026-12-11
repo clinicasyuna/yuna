@@ -1101,6 +1101,7 @@ window.tentarRecuperarUsuario = async function(email) {
 
 // Função para recriar usuário no Firestore
 window.recriarUsuarioFirestore = async function(email, nome, tipo, equipeNome = null) {
+    if (!await autorizarGestaoContaJS(u => u?.role === 'super_admin')) return;
     console.log('🔄 Recriando usuário no Firestore:', { email, nome, tipo, equipeNome });
     
     try {
@@ -1186,6 +1187,8 @@ window.inicializarFirebaseSecundario = function() {
 
 // Função para criar usuário sem afetar sessão atual (versão melhorada)
 window.criarUsuarioSeguro = async function(email, senha, dadosFirestore, colecao) {
+    const tipo = { usuarios_admin: dadosFirestore?.role, usuarios_equipe: 'equipe', usuarios_acompanhantes: 'acompanhante' }[colecao];
+    if (!await autorizarGestaoContaJS(u => podeCriarTipoUsuarioJS(u, tipo))) return;
     console.log('🔐 Iniciando criação segura de usuário...');
     
     try {
@@ -1265,6 +1268,7 @@ window.limparDadosTeste = function() {
 
 // Função para criação rápida de super admin (desenvolvimento)
 window.criarSuperAdminDev = async function(email, senha) {
+    if (!await autorizarGestaoContaJS(u => u?.role === 'super_admin')) return;
     if (!window.auth || !window.db) {
         console.error('Firebase não inicializado');
         return;
@@ -1435,6 +1439,8 @@ function ocultarSecoesPrincipais() {
 
 async function mostrarSecaoPainel(secao) {
     try {
+        if (window.usuarioAdmin?.role === 'gestor_operacional' &&
+            !exigirAcessoPainelJS(['painel', 'relatorios'].includes(secao))) return;
         console.log(`[DEBUG] mostrarSecaoPainel: navegação para '${secao}'`);
         // Oculta todas as seções principais
         const secoes = [
@@ -1778,8 +1784,8 @@ window.addEventListener('DOMContentLoaded', async function() {
                             // Inicializar sistema de timeout de sessão
                             initializeSessionTimeout();
                             
-                        } else if (dadosAdmin.role === 'admin') {
-                            debugLog('[DEBUG] Usuário ADMIN - mostrando painel completo com permissões restritas');
+                        } else if (temFilasGlobaisJS(dadosAdmin)) {
+                            debugLog('[DEBUG] Exibindo painel com todas as filas:', dadosAdmin.role);
                             
                             // Esconder login e mostrar painel (mesmo comportamento do super_admin)
                             const authSection = document.getElementById('auth-section');
@@ -2216,6 +2222,8 @@ window.handleLogin = async function(event) {
                 badge.textContent = `${nomeUsuario} (Super Admin)`;
             } else if (usuario && usuario.role === 'admin') {
                 badge.textContent = `${nomeUsuario} (Admin)`;
+            } else if (usuario?.role === 'gestor_operacional') {
+                badge.textContent = `${nomeUsuario} (Supervisor)`;
             } else if (usuario && usuario.isEquipe) {
                 // Para equipe, mostrar nome + departamento
                 const departamento = usuario.equipe ? ` - ${usuario.equipe}` : '';
@@ -2387,8 +2395,8 @@ window.showCreateUserModal = function() {
     window.debugModals();
     
     // Verifica se o usuário está autenticado e tem permissões
-    const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
-    const userRole = window.userRole || usuarioAdmin.role;
+    const usuarioAdmin = window.usuarioAdmin;
+    const userRole = usuarioAdmin?.role;
     
     debugLog('[DEBUG] showCreateUserModal: usuarioAdmin:', usuarioAdmin);
     debugLog('[DEBUG] showCreateUserModal: userRole:', userRole);
@@ -2467,6 +2475,9 @@ window.showCreateUserModal = function() {
                 tipoSelect.innerHTML += '<option value="equipe">👥 Usuário de Equipe</option>';
                 tipoSelect.innerHTML += '<option value="admin">🔐 Administrador</option>';
             }
+            if (userRole === 'super_admin') {
+                tipoSelect.innerHTML += '<option value="gestor_operacional">Supervisor</option>';
+            }
             
             if (userRole === 'super_admin' || podeCriarAcompanhantes) {
                 tipoSelect.innerHTML += '<option value="acompanhante">👨‍👩‍👧‍👦 Acompanhante</option>';
@@ -2499,29 +2510,17 @@ window.showCreateUserModal = function() {
 // Função para criar novo usuário (equipe ou admin)
 window.criarNovoUsuario = async function() {
     debugLog('[DEBUG] criarNovoUsuario: iniciando...');
+    let email;
     
     try {
         // Verificar permissões específicas baseadas no tipo
-        const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
-        const userRole = window.userRole || usuarioAdmin.role;
-        const podecriarUsuarios = temPermissaoJS(usuarioAdmin, 'create_users');
-        const podeCriarAcompanhantes = temPermissaoJS(usuarioAdmin, 'create_acompanhantes');
+        const usuarioAdmin = window.usuarioAdmin;
         const tipo = document.getElementById('usuario-tipo')?.value || '';
-        
-        // Verificar se tem permissão para o tipo específico
-        if (tipo === 'acompanhante' && !podeCriarAcompanhantes && userRole !== 'super_admin') {
-            showToast('Erro', 'Acesso negado. Sem permissão para criar acompanhantes.', 'error');
-            return;
-        }
-        
-        if ((tipo === 'equipe' || tipo === 'admin') && !podecriarUsuarios && userRole !== 'super_admin') {
-            showToast('Erro', 'Acesso negado. Sem permissão para criar usuários de equipe/admin.', 'error');
-            return;
-        }
+        if (!await autorizarGestaoContaJS(u => podeCriarTipoUsuarioJS(u, tipo))) return;
         
         // Obter dados do formulário
         const nome = document.getElementById('usuario-nome').value.trim();
-        const email = document.getElementById('usuario-email').value.trim();
+        email = document.getElementById('usuario-email').value.trim();
         const senha = document.getElementById('usuario-senha').value;
         const equipe = document.getElementById('usuario-equipe').value;
         const quarto = document.getElementById('usuario-quarto')?.value.trim();
@@ -2676,6 +2675,8 @@ window.criarNovoUsuario = async function() {
                     if (tempApp) {
                         try { await tempApp.delete(); } catch(e) {}
                     }
+                    // A atribuição depende da sessão do super admin até a gravação no Firestore.
+                    if (tipo === 'gestor_operacional') throw tempError;
                     
                     // Último recurso: método original
                     console.log('🔄 Usando método original como último recurso...');
@@ -2697,16 +2698,16 @@ window.criarNovoUsuario = async function() {
         let dadosUsuario;
         let colecao;
         
-        if (tipo === 'admin') {
+        if (tipo === 'admin' || tipo === 'gestor_operacional') {
             colecao = 'usuarios_admin';
             dadosUsuario = {
                 nome: nome,
                 email: email,
-                role: 'admin',
+                role: tipo,
                 ativo: true,
                 criadoEm: firebase.firestore.FieldValue.serverTimestamp(),
                 criadoPor: usuarioAdmin.email,
-                permissoes: {
+                permissoes: tipo === 'gestor_operacional' ? PERMISSOES_GESTOR_OPERACIONAL : {
                     criarUsuarios: false,              // Apenas super_admin
                     gerenciarDepartamentos: false,     // Apenas super_admin
                     verRelatorios: true,               // Admin pode acessar
@@ -2881,6 +2882,7 @@ window.criarNovoUsuario = async function() {
 };
 
 window.showManageUsersModal = async function() {
+    if (!exigirAcessoPainelJS(window.usuarioAdmin?.role === 'super_admin')) return;
     debugLog('[DEBUG] showManageUsersModal: iniciando...');
     
     // GARANTIR que modal de edição esteja fechado
@@ -2900,20 +2902,6 @@ window.showManageUsersModal = async function() {
     
     // Debug completo do estado atual
     window.debugModals();
-    
-    // Verifica se o usuário está autenticado e tem permissões
-    const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
-    const userRole = window.userRole || usuarioAdmin.role;
-    
-    debugLog('[DEBUG] showManageUsersModal: usuarioAdmin:', usuarioAdmin);
-    debugLog('[DEBUG] showManageUsersModal: userRole:', userRole);
-    
-    // Permite APENAS para super_admin
-    if (!userRole || userRole !== 'super_admin') {
-        showToast('Erro', 'Acesso negado. Apenas super administradores podem gerenciar usuários.', 'error');
-        console.warn('[AVISO] showManageUsersModal: acesso negado, role:', userRole);
-        return;
-    }
     
     // Busca o modal
     const modal = document.getElementById('manage-users-modal');
@@ -2968,34 +2956,8 @@ window.mostrarRelatorios = function() {
     try {
         debugLog('[DEBUG] ===== INÍCIO MOSTRAR RELATÓRIOS =====');
         
-        // Verificar estado de autenticação de forma mais robusta
-        const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
-        const userRole = window.userRole || usuarioAdmin.role || 'admin';
-        const isAuthenticated = window.auth?.currentUser || usuarioAdmin.uid;
-        
-        debugLog('[DEBUG] mostrarRelatorios: estado de auth:', {
-            email: usuarioAdmin?.email,
-            role: userRole,
-            isAuthenticated: !!isAuthenticated,
-            windowUserRole: window.userRole,
-            localStorageUser: !!localStorage.getItem('usuarioAdmin'),
-            firebaseUser: !!window.auth?.currentUser
-        });
-        
-        // Permitir acesso para admin e super_admin
-        if (!userRole || (userRole !== 'super_admin' && userRole !== 'admin')) {
-            console.warn('[AVISO] mostrarRelatorios: tentando forçar role admin...');
-            
-            // Tentar forçar role admin como fallback
-            if (isAuthenticated) {
-                window.userRole = 'admin';
-                debugLog('[DEBUG] mostrarRelatorios: role forçado para admin');
-            } else {
-                showToast('Erro', 'Acesso negado. Faça login novamente.', 'error');
-                console.warn('[AVISO] mostrarRelatorios: usuário não autenticado');
-                return;
-            }
-        }
+        if (!exigirAcessoPainelJS(temFilasGlobaisJS(window.usuarioAdmin))) return;
+        const userRole = window.usuarioAdmin.role;
         
         debugLog('[DEBUG] mostrarRelatorios: acesso autorizado, configurando interface relatórios');
         
@@ -3100,32 +3062,7 @@ window.mostrarRelatorios = function() {
 };
 
 window.abrirAcompanhantesSection = function() {
-    // Verificar se é admin, super_admin OU equipe de higienização específica
-    const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
-    const userRole = window.userRole || usuarioAdmin.role;
-    
-    console.log('🏠🏠🏠 [ACOMPANHANTES ACCESS DEBUG] Verificando acesso...');
-    console.log('🏠🏠🏠 [ACOMPANHANTES ACCESS DEBUG] usuarioAdmin:', usuarioAdmin);
-    console.log('🏠🏠🏠 [ACOMPANHANTES ACCESS DEBUG] userRole:', userRole);
-    console.log('🏠🏠🏠 [ACOMPANHANTES ACCESS DEBUG] email:', usuarioAdmin?.email);
-    
-    // Verificar permissão: super_admin, admin OU recepcao.jardins@yuna.com.br
-    const isSuperAdmin = userRole === 'super_admin';
-    const isAdmin = userRole === 'admin';
-    const isHigienizacaoRecepcao = usuarioAdmin?.email === 'recepcao.jardins@yuna.com.br';
-    
-    console.log('🏠🏠🏠 [ACOMPANHANTES ACCESS DEBUG] Verificações:', {
-        isSuperAdmin,
-        isAdmin,
-        isHigienizacaoRecepcao,
-        temPermissao: isSuperAdmin || isAdmin || isHigienizacaoRecepcao
-    });
-    
-    if (!userRole || (!isSuperAdmin && !isAdmin && !isHigienizacaoRecepcao)) {
-        showToast('Erro', 'Acesso negado. Apenas administradores e equipe de higienização podem gerenciar acompanhantes.', 'error');
-        console.warn('[AVISO] abrirAcompanhantesSection: acesso negado, role:', userRole, 'email:', usuarioAdmin?.email);
-        return;
-    }
+    if (!exigirAcessoPainelJS(podeGerenciarAcompanhantesJS(window.usuarioAdmin))) return;
     
     console.log('🏠🏠🏠 [ACOMPANHANTES ACCESS DEBUG] ACESSO LIBERADO! Abrindo seção...');
     mostrarSecaoPainel('acompanhantes');
@@ -3148,6 +3085,7 @@ window.voltarPainelPrincipal = function() {
 
 // ===== FASE 3: DASHBOARD EXECUTIVO =====
 window.abrirDashboardExecutivo = function() {
+    if (!exigirAcessoPainelJS(['admin', 'super_admin'].includes(window.usuarioAdmin?.role))) return;
     console.log('[DASHBOARD] 📊 Abrindo Dashboard Executivo...');
     mostrarSecaoPainel('dashboard');
     carregarDadosDashboard();
@@ -3678,6 +3616,7 @@ window.mudarPaginaUsuarios = function(pagina) {
 };
 
 window.carregarUsuarios = async function() {
+    if (!exigirAcessoPainelJS(['super_admin', 'admin'].includes(window.usuarioAdmin?.role))) return false;
     console.log('[USUARIOS] ===== INICIANDO CARREGAMENTO =====');
     console.log('[USUARIOS] Timestamp:', new Date().toLocaleString());
     debugLog('[DEBUG] carregarUsuarios: iniciando (APENAS equipe e admin)...');
@@ -3732,7 +3671,8 @@ window.carregarUsuarios = async function() {
         
         const listaAdmin = [];
         adminSnap.forEach(doc => {
-            const userData = { id: doc.id, ...doc.data(), tipo: 'Admin' };
+            const dados = doc.data();
+            const userData = { id: doc.id, ...dados, tipo: dados.role === 'gestor_operacional' ? 'Supervisor' : 'Admin' };
             listaAdmin.push(userData);
             console.log('[USUARIOS] Usuário admin encontrado:', userData);
         });
@@ -3972,6 +3912,7 @@ window.editarUsuario = async function(userId) {
                     <select id="edit-role" style="width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px;">
                         <option value="super_admin" ${userData.role === 'super_admin' ? 'selected' : ''}>Super Administrador</option>
                         <option value="admin" ${userData.role === 'admin' ? 'selected' : ''}>Administrador</option>
+                        <option value="gestor_operacional" ${userData.role === 'gestor_operacional' ? 'selected' : ''}>Supervisor</option>
                     </select>
                 </div>
                 
@@ -4082,6 +4023,7 @@ window.fecharModalEditarUsuario = function() {
 
 // Função para salvar usuário editado
 window.salvarUsuarioEditado = async function(userId, originalCollection) {
+    if (!exigirAcessoPainelJS(window.usuarioAdmin?.role === 'super_admin')) return;
     try {
         const nome = document.getElementById('edit-nome').value.trim();
         const email = document.getElementById('edit-email').value.trim();
@@ -4138,6 +4080,9 @@ window.salvarUsuarioEditado = async function(userId, originalCollection) {
         } else if (tipoAcesso === 'admin') {
             const role = document.getElementById('edit-role').value || 'admin';
             updateData.role = role;
+            if (role === 'gestor_operacional') {
+                updateData.permissoes = PERMISSOES_GESTOR_OPERACIONAL;
+            }
             // Remover departamento se estava como equipe
             updateData.departamento = null;
             updateData.equipe = null;
@@ -4203,11 +4148,10 @@ window.salvarUsuarioEditado = async function(userId, originalCollection) {
                 migratedAt: new Date()
             };
             
-            // Salvar na nova coleção
-            await window.db.collection(novaCollection).doc(userId).set(migrationData);
-            
-            // Remover da coleção original
-            await window.db.collection(originalCollection).doc(userId).delete();
+            const batch = window.db.batch();
+            batch.set(window.db.collection(novaCollection).doc(userId), migrationData);
+            batch.delete(window.db.collection(originalCollection).doc(userId));
+            await batch.commit();
             
             showToast('Sucesso', `Usuário migrado de ${originalCollection === 'usuarios_equipe' ? 'Equipe' : 'Admin'} para ${novaCollection === 'usuarios_equipe' ? 'Equipe' : 'Admin'}`, 'success');
             
@@ -4445,6 +4389,7 @@ window.abrirModalAlterarSenha = async function(userId, collection) {
 
 // Função para confirmar alteração de senha pelo admin
 window.confirmarAlteracaoSenhaAdmin = async function(userId, userEmail) {
+    if (!await autorizarGestaoContaJS(u => u?.role === 'super_admin')) return;
     try {
         const novaSenha = document.getElementById('nova-senha-admin').value;
         const confirmarSenha = document.getElementById('confirmar-senha-admin').value;
@@ -4598,7 +4543,7 @@ window.abrirMinhaSenha = function() {
                         style="padding: 10px 20px; border: 1px solid #d1d5db; background: white; color: #374151; border-radius: 6px; cursor: pointer;">
                     Cancelar
                 </button>
-                <button onclick="alterarMinhaSenha()" 
+                <button onclick="alterarMinhaSenha(event)"
                         style="padding: 10px 20px; border: none; background: #10b981; color: white; border-radius: 6px; cursor: pointer;">
                     🔐 Alterar Minha Senha
                 </button>
@@ -4615,7 +4560,8 @@ window.abrirMinhaSenha = function() {
 };
 
 // Função para alterar a própria senha
-window.alterarMinhaSenha = async function() {
+window.alterarMinhaSenha = async function(evento) {
+    const botao = evento?.currentTarget;
     try {
         const senhaAtual = document.getElementById('senha-atual').value;
         const novaSenha = document.getElementById('nova-senha-propria').value;
@@ -4643,9 +4589,10 @@ window.alterarMinhaSenha = async function() {
         }
 
         // Desabilitar botão para evitar cliques duplos
-        const botao = event.target;
-        botao.disabled = true;
-        botao.textContent = 'Alterando...';
+        if (botao) {
+            botao.disabled = true;
+            botao.textContent = 'Alterando...';
+        }
 
         const user = window.auth.currentUser;
         if (!user) {
@@ -4691,9 +4638,10 @@ window.alterarMinhaSenha = async function() {
         showToast('Erro', mensagem, 'error');
         
         // Reabilitar botão
-        const botao = event.target;
-        botao.disabled = false;
-        botao.textContent = '🔐 Alterar Minha Senha';
+        if (botao) {
+            botao.disabled = false;
+            botao.textContent = '🔐 Alterar Minha Senha';
+        }
     }
 };
 
@@ -4786,7 +4734,7 @@ function normalizarStatusSolicitacao(status) {
 
 function consultarSolicitacoesDoPainel(usuario) {
     const colecao = window.db.collection('solicitacoes');
-    if (usuario?.role === 'admin' || usuario?.role === 'super_admin') return colecao;
+    if (temFilasGlobaisJS(usuario)) return colecao;
     if ((usuario?.role === 'equipe' || usuario?.isEquipe) && usuario.equipe) {
         return colecao.where('equipe', '==', usuario.equipe);
     }
@@ -5092,26 +5040,8 @@ async function carregarSolicitacoes() {
                 });
             }, 100);
             
-        } else if (isSuperAdmin) {
-            // Super admin: mostrar TODAS as equipes
-            debugLog('[DEBUG] Renderizando todas as equipes para super admin');
-            
-            // Enriquecer dados antes de renderizar
-            const equipesEnriquecidas = await enriquecerSolicitacoesComDados(equipes);
-            renderizarCardsEquipe(equipesEnriquecidas);
-            
-            // Mostrar todos os painéis
-            setTimeout(() => {
-                const allPanels = document.querySelectorAll('.team-panel');
-                allPanels.forEach(panel => {
-                    panel.classList.remove('hidden');
-                    panel.style.display = 'block';
-                });
-            }, 100);
-            
-        } else if (isAdmin) {
-            // Admin: mostrar TODAS as equipes (apenas visualização)
-            debugLog('[DEBUG] Renderizando todas as equipes para administrador (visualização apenas)');
+        } else if (temFilasGlobaisJS(usuarioAdmin)) {
+            debugLog('[DEBUG] Renderizando filas de todas as equipes');
             
             // Enriquecer dados antes de renderizar
             const equipesEnriquecidas = await enriquecerSolicitacoesComDados(equipes);
@@ -5810,6 +5740,9 @@ function atualizarMetricasPainel(total, pendentes, finalizadasHoje, quartosAtivo
         } else if (usuario.role === 'admin') {
             badge.textContent = `${nomeUsuario} (Admin)`;
             badge.className = 'priority-badge priority-alta';
+        } else if (usuario.role === 'gestor_operacional') {
+            badge.textContent = `${nomeUsuario} (Supervisor)`;
+            badge.className = 'priority-badge priority-media';
         } else if (usuario.isEquipe) {
             // Para equipe, mostrar nome + departamento
             const departamento = usuario.equipe ? ` - ${usuario.equipe}` : '';
@@ -6044,6 +5977,9 @@ function atualizarVisibilidadeBotoes() {
     });
     
     // Configurar título e badge baseado no tipo de usuário
+    const isGestorOperacional = usuarioAdmin?.role === 'gestor_operacional';
+    const metricasBtn = document.getElementById('metricas-btn');
+    if (metricasBtn) metricasBtn.style.display = isGestorOperacional ? 'none' : '';
     if (panelTitle) {
         if (isSuperAdmin) {
             panelTitle.textContent = '🏥 Painel Administrativo - Super Admin';
@@ -6057,6 +5993,8 @@ function atualizarVisibilidadeBotoes() {
             panelTitle.textContent = `🏥 Painel ${nomeEquipe}`;
         } else if (isAdmin) {
             panelTitle.textContent = '🏥 Painel Administrativo';
+        } else if (isGestorOperacional) {
+            panelTitle.textContent = 'Painel do Supervisor';
         }
     }
     
@@ -6072,6 +6010,9 @@ function atualizarVisibilidadeBotoes() {
             userRoleBadge.className = 'priority-badge priority-media';
         } else if (isAdmin) {
             userRoleBadge.textContent = `${nomeUsuario} (Admin)`;
+            userRoleBadge.className = 'priority-badge priority-media';
+        } else if (isGestorOperacional) {
+            userRoleBadge.textContent = `${nomeUsuario} (Supervisor)`;
             userRoleBadge.className = 'priority-badge priority-media';
         }
     }
@@ -6177,7 +6118,7 @@ function atualizarVisibilidadeBotoes() {
         });
         
         // Liberar para: super_admin, admin OU recepcao.jardins@yuna.com.br
-        if (isSuperAdmin || isAdmin || isHigienizacaoRecepcao) {
+        if (podeGerenciarAcompanhantesJS(usuarioAdmin)) {
             btnAcompanhantes.classList.remove('btn-hide');
             btnAcompanhantes.style.display = 'inline-flex';
             debugLog('[DEBUG] Botão Acompanhantes exibido para:', 
@@ -6209,9 +6150,9 @@ function atualizarVisibilidadeBotoes() {
         }
     }
 
-    // Botão Relatórios - super_admin e admin
+    // Relatório operacional de todas as equipes
     if (btnRelatorios) {
-        if (isSuperAdmin || isAdmin) {
+        if (temFilasGlobaisJS(usuarioAdmin)) {
             btnRelatorios.classList.remove('btn-hide');
             btnRelatorios.style.display = 'inline-flex';
             debugLog('[DEBUG] Botão Relatórios exibido para', isSuperAdmin ? 'super_admin' : 'admin');
@@ -6251,6 +6192,7 @@ function atualizarVisibilidadeBotoes() {
             
             // Forçar novamente após 500ms para combater cache
             setTimeout(() => {
+                if (window.usuarioAdmin?.role !== 'super_admin') return;
                 btnLimpeza.classList.remove('btn-hide', 'hidden');
                 btnLimpeza.style.cssText = 'display: inline-flex !important; visibility: visible !important;';
                 debugLog('[DEBUG] Botão Limpeza forçado novamente para super_admin');
@@ -6281,7 +6223,7 @@ function atualizarVisibilidadeBotoes() {
             // Para equipe, não exibimos texto auxiliar no header para evitar sobreposição visual.
             msgPermissao.classList.add('msg-permissao-hide');
             msgPermissao.style.display = 'none';
-        } else if (isAdmin) {
+        } else if (isAdmin || isGestorOperacional) {
             // Admin: não mostrar mensagem de permissão (evitar confusão)
             msgPermissao.classList.add('msg-permissao-hide');
             msgPermissao.style.display = 'none';
@@ -6821,6 +6763,7 @@ window.forcarInicializacao = function() {
 
 // Função de inicialização de emergência para quando Firebase falha
 window.inicializacaoEmergencia = function() {
+    if (window.auth?.currentUser && !exigirAcessoPainelJS(window.usuarioAdmin?.role === 'super_admin')) return;
     console.log('[EMERGENCY] Iniciando modo de emergência...');
     
     // Definir usuário admin de emergência
@@ -6904,6 +6847,7 @@ window.corrigirTudo = function() {
 
 // 3. Criar usuário admin de teste (se Firebase estiver funcionando)
 window.criarUsuarioTeste = async function() {
+    if (!await autorizarGestaoContaJS(u => u?.role === 'super_admin')) return;
     console.log('👤 CRIANDO USUÁRIO DE TESTE...');
     
     if (!window.auth) {
@@ -6981,6 +6925,7 @@ window.mostrarAjudaDev = function() {
 
 // 6. Função para atualizar permissões de usuários admin existentes
 window.atualizarPermissoesAdmin = async function() {
+    if (!exigirAcessoPainelJS(window.usuarioAdmin?.role === 'super_admin')) return;
     console.log('🔧 ATUALIZANDO PERMISSÕES DE USUÁRIOS ADMIN...');
     
     if (!window.db) {
@@ -7125,9 +7070,10 @@ async function alterarStatusSolicitacao(solicitacaoId, novoStatus) {
         const solicitacaoData = solicitacaoDoc.data();
         
         // Verificar permissões usando a função de filtro
-        if (!podeVerSolicitacaoJS(usuarioAdmin, solicitacaoData)) {
-            showToast('Erro', 'Você não tem permissão para alterar esta solicitação', 'error');
-            console.warn('[AVISO] alterarStatusSolicitacao: acesso negado para equipe:', usuarioAdmin.equipe, 'solicitação equipe:', solicitacaoData.equipe);
+        if (!exigirAcessoPainelJS(podeVerSolicitacaoJS(usuarioAdmin, solicitacaoData))) return;
+        if (usuarioAdmin.role === 'gestor_operacional' &&
+            !(solicitacaoData.status === 'pendente' && novoStatus === 'em-andamento')) {
+            showToast('Erro', 'Transição não permitida. Use a ação de atendimento correspondente.', 'error');
             return;
         }
         
@@ -7270,12 +7216,9 @@ async function cancelarSolicitacao(solicitacaoId) {
         }
 
         const solicitacaoData = solicitacaoDoc.data();
-        if (!podeVerSolicitacaoJS(usuarioAdmin, solicitacaoData)) {
-            showToast('Erro', 'Você não tem permissão para cancelar esta solicitação', 'error');
-            return;
-        }
+        if (!exigirAcessoPainelJS(podeVerSolicitacaoJS(usuarioAdmin, solicitacaoData))) return;
 
-        if (solicitacaoData.status === 'finalizada' || solicitacaoData.status === 'cancelada') {
+        if (!['pendente', 'em-andamento'].includes(normalizarStatusSolicitacao(solicitacaoData.status))) {
             showToast('Aviso', 'Esta solicitação não pode mais ser cancelada', 'warning');
             return;
         }
@@ -7293,7 +7236,7 @@ async function cancelarSolicitacao(solicitacaoId) {
             dataAtualizacao: agora.toISOString(),
             dataCancelamento: agora.toISOString(),
             canceladoEm: firebase.firestore.FieldValue.serverTimestamp(),
-            canceladoPor: usuarioAdmin?.nome || usuarioAdmin?.email || 'sistema',
+            canceladoPor: usuarioAdmin.nome || window.auth.currentUser.email,
             slaEmPausa: false,
             pausaAtiva: null,
             motivoPausa: null
@@ -7347,12 +7290,10 @@ async function finalizarSolicitacao(solicitacaoId) {
         const solicitacaoData = solicitacaoDoc.data();
         
         // Verificar permissões usando a função de filtro
-        if (!podeVerSolicitacaoJS(usuarioAdmin, solicitacaoData)) {
-            showToast('Erro', 'Você não tem permissão para finalizar esta solicitação', 'error');
-            console.warn('[AVISO] finalizarSolicitacao: acesso negado para equipe:', usuarioAdmin.equipe, 'solicitação equipe:', solicitacaoData.equipe);
-            return;
-        }
+        if (!exigirAcessoPainelJS(podeVerSolicitacaoJS(usuarioAdmin, solicitacaoData) &&
+            ['pendente', 'em-andamento'].includes(normalizarStatusSolicitacao(solicitacaoData.status)))) return;
 
+        arquivosEvidencias = [];
         // Criar modal de finalização
         const modalFinalizacao = document.createElement('div');
         modalFinalizacao.id = 'modal-finalizacao';
@@ -7436,6 +7377,16 @@ async function finalizarSolicitacao(solicitacaoId) {
 
 async function confirmarFinalizacao(solicitacaoId) {
     try {
+        const usuarioAdmin = window.usuarioAdmin;
+        const solicitacaoDoc = await window.db.collection('solicitacoes').doc(solicitacaoId).get();
+        if (!solicitacaoDoc.exists) {
+            showToast('Erro', 'Solicitação não encontrada', 'error');
+            return;
+        }
+        const solicitacaoData = solicitacaoDoc.data();
+        if (!exigirAcessoPainelJS(podeVerSolicitacaoJS(usuarioAdmin, solicitacaoData) &&
+            ['pendente', 'em-andamento'].includes(normalizarStatusSolicitacao(solicitacaoData.status)))) return;
+
         // Desabilitar botão para evitar duplo clique
         const btnConfirmar = document.getElementById('btn-confirmar-finalizacao');
         if (btnConfirmar) {
@@ -7443,7 +7394,6 @@ async function confirmarFinalizacao(solicitacaoId) {
             btnConfirmar.innerHTML = '<i class="fas fa-spinner fa-spin" style="margin-right: 4px;"></i>Processando...';
         }
         
-        const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
         const solucao = document.getElementById('solucao-descricao')?.value || '';
         
         // Processar upload de evidências primeiro (se houver)
@@ -7468,14 +7418,6 @@ async function confirmarFinalizacao(solicitacaoId) {
             }
         }
         
-        // Buscar dados atuais da solicitação para calcular métricas
-        const solicitacaoDoc = await window.db.collection('solicitacoes').doc(solicitacaoId).get();
-        if (!solicitacaoDoc.exists) {
-            showToast('Erro', 'Solicitação não encontrada', 'error');
-            return;
-        }
-        
-        const solicitacaoData = solicitacaoDoc.data();
         const agora = new Date();
         
         console.log(`[DEBUG] Finalizando solicitação ${solicitacaoId} com ${evidencias.length} evidência(s)`);
@@ -7486,11 +7428,12 @@ async function confirmarFinalizacao(solicitacaoId) {
             finalizadoEm: firebase.firestore.FieldValue.serverTimestamp(), // Para o listener detectar
             tempoFinalizacao: firebase.firestore.FieldValue.serverTimestamp(),
             dataAtualizacao: agora.toISOString(),
-            avaliada: false, // Marca que ainda não foi avaliada pelo acompanhante
             slaEmPausa: false,
             pausaAtiva: null,
             motivoPausa: null
         };
+
+        if (!Object.hasOwn(solicitacaoData, 'avaliada')) updateData.avaliada = false;
 
         if (usuarioAdmin.nome) {
             updateData.responsavel = usuarioAdmin.nome;
@@ -7533,7 +7476,7 @@ async function confirmarFinalizacao(solicitacaoId) {
                 let tempoTrabalho = solicitacaoData.tempoTrabalhadoTotal || 0;
                 
                 // Se estava em atendimento, somar o tempo atual
-                if (solicitacaoData.status === 'em-andamento' && solicitacaoData.dataInicioAtendimento) {
+                if (normalizarStatusSolicitacao(solicitacaoData.status) === 'em-andamento' && solicitacaoData.dataInicioAtendimento) {
                     const inicioAtendimento = new Date(solicitacaoData.dataInicioAtendimento);
                     if (!isNaN(inicioAtendimento.getTime())) {
                         const tempoAtual = typeof window.calcularTempoComHorariosOperacionais === 'function'
@@ -7545,17 +7488,10 @@ async function confirmarFinalizacao(solicitacaoId) {
                 
                 updateData.tempoTrabalhoMinutos = tempoTrabalho;
                 
-                // Calcular SLA e definir prioridades baseadas no tipo de serviço
-                const slaConfig = {
-                    'manutencao': { slaMinutos: 240, prioridade: 'alta' },     // 4 horas
-                    'higienizacao': { slaMinutos: 120, prioridade: 'media' },  // 2 horas
-                    'hotelaria': { slaMinutos: 180, prioridade: 'media' }      // 3 horas
-                };
-                
-                const config = slaConfig[solicitacaoData.equipe] || { slaMinutos: 240, prioridade: 'media' };
-                const statusSLA = tempoTotalMinutos <= config.slaMinutos ? 'cumprido' : 'violado';
+                const { slaMinutos } = obterConfiguracaoSLAEquipe(solicitacaoData.equipe);
+                const statusSLA = tempoTotalMinutos <= slaMinutos ? 'cumprido' : 'violado';
                 const percentualSLA = tempoTotalMinutos > 0
-                    ? Math.round((config.slaMinutos / tempoTotalMinutos) * 100)
+                    ? Math.round((slaMinutos / tempoTotalMinutos) * 100)
                     : 100;
                 
                 // Métricas completas
@@ -7563,9 +7499,9 @@ async function confirmarFinalizacao(solicitacaoId) {
                     tempoTotal: tempoTotalMinutos,
                     tempoTrabalho: tempoTrabalho,
                     tempoEspera: solicitacaoData.tempoEsperaMinutos || 0,
-                    slaMinutos: config.slaMinutos,
+                    slaMinutos,
                     statusSLA: statusSLA,
-                    prioridade: config.prioridade,
+                    prioridade: solicitacaoData.equipe === 'manutencao' ? 'alta' : 'media',
                     percentualSLA: percentualSLA,
                     finalizadoEm: agora.toISOString(),
                     criadoEm: dataCreacao.toISOString()
@@ -7577,7 +7513,7 @@ async function confirmarFinalizacao(solicitacaoId) {
                     equipe: solicitacaoData.equipe,
                     tempoTotal: `${tempoTotalMinutos} min`,
                     tempoTrabalho: `${tempoTrabalho} min`,
-                    sla: `${config.slaMinutos} min`,
+                    sla: `${slaMinutos} min`,
                     status: statusSLA,
                     eficiencia: `${Math.round((tempoTrabalho / tempoTotalMinutos) * 100)}%`
                 });
@@ -7651,6 +7587,7 @@ window.fecharDashboardMetricas = fecharDashboardMetricas;
 
 // Função para abrir dashboard de métricas
 async function abrirDashboardMetricas() {
+    if (!exigirAcessoPainelJS(['admin', 'super_admin', 'equipe'].includes(window.usuarioAdmin?.role))) return;
     try {
         const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
         
@@ -8446,6 +8383,7 @@ window.closeManageUsersModal = function() {
 // ========== FUNÇÃO DE SOLUÇÃO RÁPIDA ==========
 // Execute no console: solucionarBotoes()
 window.solucionarBotoes = function() {
+    if (window.auth?.currentUser && !exigirAcessoPainelJS(window.usuarioAdmin?.role === 'super_admin')) return;
     console.log('🔧 SOLUCIONANDO PROBLEMA DOS BOTÕES...');
     
     // 1. Garantir que o usuário tem permissão
@@ -8499,6 +8437,7 @@ window.solucionarBotoes = function() {
 
 // ========== MODO DESENVOLVIMENTO ==========
 window.loginDesenvolvimento = function(email = 'admin@dev.local') {
+    if (window.auth?.currentUser && !exigirAcessoPainelJS(window.usuarioAdmin?.role === 'super_admin')) return;
     console.log('[DEV] Ativando modo desenvolvimento...');
     
     // Simular usuário admin
@@ -8949,9 +8888,7 @@ function renderizarCardsEquipe(equipes) {
                         
                         // Verificar se usuário pode interagir com esta solicitação ou apenas visualizar
                         const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
-                        const podeInteragir = usuarioAdmin.role === 'super_admin' || 
-                                            usuarioAdmin.role === 'admin' ||
-                                            (usuarioAdmin.isEquipe && usuarioAdmin.equipe === solicitacao.equipe);
+                        const podeInteragir = podeVerSolicitacaoJS(usuarioAdmin, solicitacao);
                         const apenasVisualizar = false;
                         const statusBase = solicitacao.status || 'pendente';
                         const solicitacaoEmPausa = statusBase !== 'finalizada' && Boolean(solicitacao.slaEmPausa || solicitacao.pausaAtiva);
@@ -9276,7 +9213,7 @@ async function buscarDadosAcompanhante(solicitacao) {
             console.log('[DEBUG-ACOMPANHANTE] ⚠️ Quarto N/A na solicitação - buscando no Firestore...');
             
             // **BUSCAR NO FIRESTORE POR EMAIL SE QUARTO FOR N/A**
-            if (solicitacao.usuarioEmail) {
+            if (solicitacao.usuarioEmail && window.usuarioAdmin?.role !== 'gestor_operacional') {
                 try {
                     console.log('[DEBUG-ACOMPANHANTE] 🔍 Buscando por email:', solicitacao.usuarioEmail);
                     
@@ -9458,7 +9395,7 @@ function preencherDetalhesModal(solicitacao, dadosAcompanhante) {
                 const tempoEspera = solicitacao.tempoEsperaMinutos || 0;
                 
                 metricas += `
-                        <div><strong>Tempo de espera:</strong> ${tempoEspera} min</div>
+                        <div><strong>Tempo de espera:</strong> ${escaparTextoSolicitacao(tempoEspera)} min</div>
                         <div><strong>Tempo em atendimento:</strong> ${tempoAtendimento} min</div>
                 `;
             }
@@ -9471,9 +9408,9 @@ function preencherDetalhesModal(solicitacao, dadosAcompanhante) {
                 const slaColor = slaStatus === 'cumprido' ? '#059669' : '#dc2626';
                 
                 metricas += `
-                        <div><strong>Tempo total de resolução:</strong> ${m.tempoTotal || tempoDesdeAbertura} min</div>
-                        <div><strong>Tempo efetivo de trabalho:</strong> ${m.tempoTrabalho || 0} min</div>
-                        <div><strong>SLA:</strong> <span style="color: ${slaColor}; font-weight: bold;">${slaStatus.toUpperCase()}</span> (limite: ${slaLimite} min)</div>
+                        <div><strong>Tempo total de resolução:</strong> ${escaparTextoSolicitacao(m.tempoTotal || tempoDesdeAbertura)} min</div>
+                        <div><strong>Tempo efetivo de trabalho:</strong> ${escaparTextoSolicitacao(m.tempoTrabalho || 0)} min</div>
+                        <div><strong>SLA:</strong> <span style="color: ${slaColor}; font-weight: bold;">${escaparTextoSolicitacao(slaStatus.toUpperCase())}</span> (limite: ${slaLimite} min)</div>
                         <div><strong>Eficiência:</strong> ${m.tempoTrabalho && m.tempoTotal ? Math.round((m.tempoTrabalho / m.tempoTotal) * 100) : 0}%</div>
                 `;
             }
@@ -9530,10 +9467,7 @@ function preencherDetalhesModal(solicitacao, dadosAcompanhante) {
         
         // Verificar permissões e criar botões de ação
         const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
-        const isEquipe = usuarioAdmin && (usuarioAdmin.role === 'equipe' || usuarioAdmin.isEquipe);
-        const isSuperAdmin = usuarioAdmin && usuarioAdmin.role === 'super_admin';
-        const isAdmin = usuarioAdmin && usuarioAdmin.role === 'admin';
-        const podeAlterar = (isEquipe && usuarioAdmin.equipe === solicitacao.equipe) || isSuperAdmin || isAdmin;
+        const podeAlterar = podeVerSolicitacaoJS(usuarioAdmin, solicitacao);
         
         console.log('🎯 MODAL DEBUG:', {
             usuarioAdmin: usuarioAdmin,
@@ -9989,6 +9923,7 @@ function abrirPesquisaSatisfacao(solicitacaoId, solicitacaoData) {
 }
 
 async function enviarAvaliacao(solicitacaoId) {
+    if (!exigirAcessoPainelJS(window.usuarioAdmin?.role !== 'gestor_operacional')) return;
     debugLog('[DEBUG] Iniciando envio de avaliação para:', solicitacaoId);
     
     if (!window.avaliacaoAtual || window.avaliacaoAtual.getAvaliacao() === 0) {
@@ -10135,15 +10070,7 @@ window.testarPesquisaSatisfacao = function() {
 
 async function abrirDashboardSatisfacao() {
     debugLog('[DEBUG] Abrindo dashboard de satisfação...');
-    
-    // Verificar permissões (super_admin e admin)
-    const usuarioAdmin = window.usuarioAdmin || JSON.parse(localStorage.getItem('usuarioAdmin') || '{}');
-    const userRole = window.userRole || usuarioAdmin.role;
-    
-    if (!userRole || (userRole !== 'super_admin' && userRole !== 'admin')) {
-        showToast('Erro', 'Acesso negado. Apenas administradores podem ver relatórios de satisfação.', 'error');
-        return;
-    }
+    if (!exigirAcessoPainelJS(['super_admin', 'admin'].includes(window.usuarioAdmin?.role))) return;
     
     try {
         // Buscar todas as avaliações
@@ -10401,6 +10328,7 @@ async function abrirDashboardSatisfacao() {
 
 // === FUNÇÃO PARA EXCLUIR PESQUISAS DE SATISFAÇÃO ===
 async function confirmarExclusaoPesquisasSatisfacao() {
+    if (!exigirAcessoPainelJS(['super_admin', 'admin'].includes(window.usuarioAdmin?.role))) return;
     const confirmacao = confirm(`⚠️ ATENÇÃO: EXCLUSÃO DE PESQUISAS DE SATISFAÇÃO
 
 Esta ação irá excluir PERMANENTEMENTE:
@@ -10676,7 +10604,7 @@ function mostrarPreviewEvidencias(files) {
         fileInfo.innerHTML = `
             <span style="margin-right: 8px; font-size: 16px;">${icon}</span>
             <div>
-                <div style="font-weight: 500; color: #374151; font-size: 14px;">${file.name}</div>
+                <div style="font-weight: 500; color: #374151; font-size: 14px;">${escaparTextoSolicitacao(file.name)}</div>
                 <div style="color: #6b7280; font-size: 12px;">${formatarTamanhoArquivo(file.size)}</div>
             </div>
         `;
@@ -10778,20 +10706,22 @@ function gerarSecaoEvidencias(solicitacao) {
             <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px;">
     `;
 
-    solicitacao.evidencias.forEach((evidencia, index) => {
+    solicitacao.evidencias.forEach(evidencia => {
         const isImage = evidencia.tipo.startsWith('image/');
         const fileName = evidencia.nome.length > 15 ? evidencia.nome.substring(0, 15) + '...' : evidencia.nome;
+        const url = /^https:\/\//i.test(evidencia.url) ? evidencia.url : '';
+        const argumentos = [url, evidencia.nome, evidencia.tipo].map(v => escaparTextoSolicitacao(JSON.stringify(v))).join(', ');
         
         html += `
-            <div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; text-align: center; cursor: pointer;" 
-                 onclick="window.visualizarEvidencia('${evidencia.url}', '${evidencia.nome}', '${evidencia.tipo}')">
-                ${isImage ? 
-                    `<img src="${evidencia.url}" alt="${evidencia.nome}" style="width: 100%; height: 80px; object-fit: cover; border-radius: 4px; margin-bottom: 8px;">` :
+            <div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; text-align: center;"
+                 ${url ? `onclick="window.visualizarEvidencia(${argumentos})"` : 'title="Somente metadados registrados"'}>
+                ${isImage && url ?
+                    `<img src="${escaparTextoSolicitacao(url)}" alt="${escaparTextoSolicitacao(evidencia.nome)}" style="width: 100%; height: 80px; object-fit: cover; border-radius: 4px; margin-bottom: 8px;">` :
                     `<div style="height: 80px; display: flex; align-items: center; justify-content: center; margin-bottom: 8px;">
                         <i class="fas fa-file-alt" style="font-size: 32px; color: #6b7280;"></i>
                      </div>`
                 }
-                <div style="font-size: 11px; color: #6b7280; word-break: break-word;" title="${evidencia.nome}">${fileName}</div>
+                <div style="font-size: 11px; color: #6b7280; word-break: break-word;" title="${escaparTextoSolicitacao(evidencia.nome)}">${escaparTextoSolicitacao(fileName)}</div>
                 <div style="font-size: 10px; color: #9ca3af; margin-top: 2px;">${formatarTamanhoArquivo(evidencia.tamanho)}</div>
             </div>
         `;
@@ -10825,8 +10755,8 @@ window.visualizarEvidencia = function(url, nome, tipo) {
         
         modal.innerHTML = `
             <div style="max-width: 90vw; max-height: 90vh; position: relative;">
-                <img src="${url}" alt="${nome}" style="max-width: 100%; max-height: 100%; object-fit: contain;">
-                <div style="position: absolute; top: -40px; left: 0; color: white; font-size: 14px;">${nome}</div>
+                <img src="${escaparTextoSolicitacao(url)}" alt="${escaparTextoSolicitacao(nome)}" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+                <div style="position: absolute; top: -40px; left: 0; color: white; font-size: 14px;">${escaparTextoSolicitacao(nome)}</div>
                 <div style="position: absolute; top: -40px; right: 0;">
                     <button onclick="this.closest('.modal-evidencia').remove()" style="background: rgba(255,255,255,0.2); border: none; color: white; padding: 8px 12px; border-radius: 4px; cursor: pointer;">
                         <i class="fas fa-times"></i> Fechar
@@ -10843,7 +10773,7 @@ window.visualizarEvidencia = function(url, nome, tipo) {
         document.body.appendChild(modal);
     } else {
         // Para outros arquivos, abrir em nova aba
-        window.open(url, '_blank');
+        window.open(url, '_blank', 'noopener,noreferrer');
     }
 };
 
@@ -10934,6 +10864,7 @@ function fecharDashboardSatisfacao() {
 // === EXPORTAÇÃO EXCEL DE RELATÓRIO DE SATISFAÇÃO ===
 
 async function exportarRelatorioSatisfacaoExcel() {
+    if (!exigirAcessoPainelJS(['super_admin', 'admin'].includes(window.usuarioAdmin?.role))) return;
     try {
         console.log('[EXPORT-SATISFACAO] Iniciando exportação de relatório...');
         showToast('Info', 'Preparando relatório para exportação...', 'info');
@@ -11205,6 +11136,7 @@ window.fecharDashboardSatisfacao = fecharDashboardSatisfacao;
 
 // Função para gerar relatório visual/dashboard
 async function gerarRelatorioAdmin() {
+    if (!exigirAcessoPainelJS(temFilasGlobaisJS(window.usuarioAdmin))) return;
     try {
         debugLog('[DEBUG] gerarRelatorioAdmin: iniciando geração de relatório...');
         
@@ -11326,7 +11258,7 @@ function gerarRelatorioHTML(solicitacoes) {
                     ${Object.entries(stats.porEquipe).map(([equipe, dados]) => `
                         <div style="background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e5e7eb;">
                             <h4 style="margin: 0 0 10px 0; color: ${getCorEquipe(equipe)}; text-transform: capitalize;">
-                                <i class="fas fa-users"></i> ${equipe}
+                                <i class="fas fa-users"></i> ${escaparTextoSolicitacao(equipe)}
                             </h4>
                             <div style="font-size: 14px; color: #6b7280;">
                                 <div>Total: <strong>${dados.total}</strong></div>
@@ -11383,7 +11315,7 @@ function calcularEstatisticas(solicitacoes) {
         finalizadas: 0,
         emAndamento: 0,
         pendentes: 0,
-        porEquipe: {}
+        porEquipe: Object.create(null)
     };
 
     solicitacoes.forEach(sol => {
@@ -11423,7 +11355,7 @@ function calcularEstatisticas(solicitacoes) {
 
 // Função para gerar lista detalhada por equipe
 function gerarListaDetalhada(solicitacoes, stats) {
-    const solicitacoesPorEquipe = {};
+    const solicitacoesPorEquipe = Object.create(null);
     
     // Agrupar solicitações por equipe
     solicitacoes.forEach(sol => {
@@ -11447,7 +11379,7 @@ function gerarListaDetalhada(solicitacoes, stats) {
             <div style="margin-bottom: 25px; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden;">
                 <div style="background: ${getCorEquipe(equipe)}; color: white; padding: 15px;">
                     <h4 style="margin: 0; text-transform: capitalize;">
-                        <i class="fas fa-users"></i> ${equipe} (${solicitacoesEquipe.length} solicitações)
+                        <i class="fas fa-users"></i> ${escaparTextoSolicitacao(equipe)} (${solicitacoesEquipe.length} solicitações)
                     </h4>
                 </div>
                 <div style="max-height: 400px; overflow-y: auto;">
@@ -11469,22 +11401,22 @@ function gerarListaDetalhada(solicitacoes, stats) {
                                         ${sol.dataAbertura ? new Date(sol.dataAbertura.seconds * 1000).toLocaleDateString('pt-BR') : '--'}
                                     </td>
                                     <td style="padding: 8px 10px; font-size: 11px;">
-                                        ${sol.tipo || sol.equipe || '--'}
+                                        ${escaparTextoSolicitacao(sol.tipo || sol.equipe || '--')}
                                     </td>
                                     <td style="padding: 8px 10px; font-size: 11px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                                        ${sol.descricao || sol.detalhes || sol.observacoes || '--'}
+                                        ${escaparTextoSolicitacao(sol.descricao || sol.detalhes || sol.observacoes || '--')}
                                     </td>
                                     <td style="padding: 8px 10px; font-size: 11px;">
-                                        ${sol.quarto || '--'}
+                                        ${escaparTextoSolicitacao(sol.quarto || '--')}
                                     </td>
                                     <td style="padding: 8px 10px; font-size: 11px;">
                                         <span style="padding: 2px 6px; border-radius: 12px; font-size: 10px; background: ${getCorStatus(sol.status)}; color: white;">
-                                            ${getTextoStatus(sol.status)}
+                                            ${escaparTextoSolicitacao(getTextoStatus(sol.status))}
                                         </span>
                                     </td>
                                     <td style="padding: 8px 10px; font-size: 11px;">
                                         <span style="color: ${getCorPrioridade(sol.prioridade)}; font-weight: bold;">
-                                            ${sol.prioridade || 'Normal'}
+                                            ${escaparTextoSolicitacao(sol.prioridade || 'Normal')}
                                         </span>
                                     </td>
                                 </tr>
@@ -11541,6 +11473,7 @@ function getCorPrioridade(prioridade) {
 
 // Função para exportar dados para Excel
 async function exportarDados() {
+    if (!exigirAcessoPainelJS(temFilasGlobaisJS(window.usuarioAdmin))) return;
     try {
         debugLog('[DEBUG] exportarDados: iniciando exportação...');
         
@@ -12095,7 +12028,7 @@ async function configurarListenerAcompanhantes() {
             role: userData?.role
         });
         
-        if (!userData || (!isSuperAdmin && !isAdmin && !isHigienizacaoRecepcao)) {
+        if (!podeGerenciarAcompanhantesJS(userData)) {
             console.log('🏠📝 [ACOMPANHANTES LISTENER DEBUG] ACESSO NEGADO - sem permissão');
             debugLog('[DEBUG] configurarListenerAcompanhantes: usuário sem permissão para acompanhantes');
             return;
@@ -12230,6 +12163,7 @@ async function carregarAcompanhantes() {
 
 // Função para remover acompanhante
 async function removerAcompanhante(acompanhanteId, quarto) {
+    if (!exigirAcessoPainelJS(podeGerenciarAcompanhantesJS(window.usuarioAdmin))) return;
     try {
         if (!confirm('Tem certeza que deseja remover este acompanhante? Esta ação não pode ser desfeita.')) {
             return;
@@ -12322,6 +12256,7 @@ let ultimoClickEditar = 0;
 
 // Função para editar acompanhante
 async function editarAcompanhante(acompanhanteId) {
+    if (!exigirAcessoPainelJS(podeGerenciarAcompanhantesJS(window.usuarioAdmin))) return;
     console.log('🔧 BOTÃO EDITAR CLICADO! ID:', acompanhanteId);
     debugLog('[DEBUG] === INICIANDO editarAcompanhante ===');
     debugLog('[DEBUG] acompanhanteId recebido:', acompanhanteId);
@@ -12492,6 +12427,7 @@ function fecharModalEditarAcompanhante() {
 // Função para salvar edição do acompanhante
 async function salvarEdicaoAcompanhante(event) {
     event.preventDefault();
+    if (!await autorizarGestaoContaJS(podeGerenciarAcompanhantesJS)) return;
     
     try {
         const acompanhanteId = document.getElementById('edit-acomp-id').value;
@@ -12884,6 +12820,7 @@ window.verificarEstatisticas = async function() {
 
 // Função para adicionar painel de manutenção no relatórios
 window.adicionarPainelManutencao = function() {
+    if (!exigirAcessoPainelJS(window.usuarioAdmin?.role === 'super_admin')) return;
     try {
         // Verificar se já foi adicionado
         const existente = document.querySelector('.maintenance-panel');

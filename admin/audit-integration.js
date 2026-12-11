@@ -222,6 +222,7 @@ if (typeof window.registrarAcaoAuditoria === 'function') {
  * Abre a seção de Logs e Auditoria
  */
 function abrirLogsAuditoria() {
+    if (!exigirAcessoPainelJS(['admin', 'super_admin'].includes(window.usuarioAdmin?.role))) return;
     console.log('🎯 [LOGS] ===== ABRINDO SEÇÃO DE LOGS E AUDITORIA =====');
     
     try {
@@ -1039,6 +1040,7 @@ function exibirUsuariosOnlineExemplo() {
  * Substitui gerarRelatorioAdmin() para mostrar logs de auditoria
  */
 async function gerarRelatorioAuditoria() {
+    if (!exigirAcessoPainelJS(['admin', 'super_admin'].includes(window.usuarioAdmin?.role))) return;
     try {
         console.log('[AUDIT-REPORT] Iniciando geração de relatório de auditoria...');
         

@@ -6,7 +6,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <meta name="cache-version" content="20261209-equipes-001">
+    <meta name="cache-version" content="20261211-supervisor-001">
     <title>Yuna Solicite - Painel Administrativo</title>
     <link rel="icon" type="image/x-icon" href="../favicon.ico">
     
@@ -273,7 +273,7 @@
     <script>
         (function() {
             try {
-                const EXPECTED = '20261209-equipes-001';
+                const EXPECTED = '20261211-supervisor-001';
                 const meta = document.querySelector('meta[name="cache-version"]');
                 const pageVersion = meta ? meta.getAttribute('content') : '';
                 const alreadyForced = sessionStorage.getItem('yuna:forcedReload') === '1';
@@ -784,7 +784,7 @@
                             </div>
                         </div>
                         <div class="filtros-btns">
-                            <button onclick="window.gerarRelatorioAuditoria ? gerarRelatorioAuditoria() : gerarRelatorioAdmin()" class="btn-relatorio" title="Gerar Relatório de Auditoria">
+                            <button onclick="window.usuarioAdmin?.role !== 'gestor_operacional' && window.gerarRelatorioAuditoria ? gerarRelatorioAuditoria() : gerarRelatorioAdmin()" class="btn-relatorio" title="Gerar Relatório">
                                 <i class="fas fa-chart-bar"></i> Gerar Relatório
                             </button>
                             <button onclick="exportarDados()" class="btn-exportar-excel" title="Exportar Dados (Excel)">
@@ -1066,7 +1066,7 @@
     <!-- NOVOS ARQUIVOS DE SEGURANÇA E VALIDAÇÃO (Fase 4) -->
     <script src="debug-config.js?v=20260114-1500"></script>
     <script src="login-rate-limit.js?v=20260114-1500"></script>
-    <script src="validation-helpers.js?v=20261209-001"></script>
+    <script src="validation-helpers.js?v=20261211-supervisor-001"></script>
     <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
     <script>
         (function(){
@@ -1095,21 +1095,21 @@
     <script src="TMA_TME_SLA_BUSINESS_HOURS.js?v=20261209-001"></script>
     
     <!-- Sistema de Pausa de SLA com histórico -->
-    <script src="sla-pause-system.js?v=20260508-002"></script>
+    <script src="sla-pause-system.js?v=20261211-supervisor-001"></script>
     
     <!-- AUDITORIA DESABILITADA TEMPORARIAMENTE (19/01/2026) - Será reimplementada depois -->
-    <!-- <script src="audit-system.js?v=20260114-001"></script> -->
+    <!-- <script src="audit-system.js?v=20261211-supervisor-001"></script> -->
     
     <!-- Script principal DEVE vir ANTES das permissões -->
-    <script src="admin-panel.js?v=20261210-cadastro-001"></script>
+    <script src="admin-panel.js?v=20261211-supervisor-001"></script>
     
     <!-- Script de permissões após principal -->
-    <script src="admin-permissions.js?v=20261208-solicitacoes-001"></script>
-    <script src="equipes-dinamicas.js?v=20261210-cadastro-001"></script>
-    <script src="push-notifications.js?v=20260507-001"></script>
+    <script src="admin-permissions.js?v=20261211-supervisor-001"></script>
+    <script src="equipes-dinamicas.js?v=20261211-supervisor-001"></script>
+    <script src="push-notifications.js?v=20261211-supervisor-001"></script>
     
     <!-- AUDITORIA ATIVA (05/05/2026) -->
-    <script src="audit-integration.js?v=20260114-2130"></script>
+    <script src="audit-integration.js?v=20261211-supervisor-001"></script>
     <!-- Debug mini removido - arquivo não existe -->
     <!-- Sistema de debug para controle de equipes -->
     <!-- <script src="debug-sistema-equipes.js"></script> -->

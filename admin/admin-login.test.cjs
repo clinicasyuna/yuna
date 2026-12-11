@@ -5,6 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, 'admin-panel.js'), 'utf8').replace(/\r\n/g, '\n');
+const permissions = fs.readFileSync(path.join(__dirname, 'admin-permissions.js'), 'utf8');
 
 test('cadastro verifica também e-mails de administradores sem confundir falha de leitura com disponibilidade', async () => {
     const window = {
@@ -95,8 +96,7 @@ function createPanel() {
             auth: { currentUser: user },
             db,
             usuarioAdmin: profile,
-            notificationListenerConfigured: true,
-            verificarUsuarioAdminJS: async () => profile
+            notificationListenerConfigured: true
         },
         document: {
             body: element(),
@@ -132,6 +132,8 @@ function createPanel() {
         sistemaInicializado: false,
         logoutEmAndamento: false
     });
+    vm.runInContext(permissions, context);
+    context.window.verificarUsuarioAdminJS = async () => profile;
     vm.runInContext(
         'let carregandoSolicitacoes = false;\n' +
         between('function escaparTextoSolicitacao(', '// Função para recarregar com debounce') +
@@ -155,6 +157,262 @@ function createPanel() {
         }
     };
 }
+
+test('Supervisor entra no painel com filas globais sem receber privilégios de administrador', async () => {
+    const panel = createPanel();
+    panel.profile.role = 'gestor_operacional';
+    await panel.onAuth(panel.user);
+    assert.equal(panel.elements.get('admin-panel').classList.contains('hidden'), false);
+    assert.equal(panel.context.window.userRole, 'gestor_operacional');
+    assert.equal(panel.queries(), 1);
+    assert.equal(panel.renders(), 1);
+    assert.equal(panel.timers.some(timer => timer.delay === 2000), false);
+
+    panel.context.window.db = { collection: name => ({ doc: () => ({ get: async () => ({
+        exists: name === 'usuarios_admin', data: () => ({
+            ...panel.profile, permissoes: { criarUsuarios: true }, isEquipe: true, isSuperAdmin: true
+        })
+    }) }) }) };
+    const gestor = await panel.context.verificarUsuarioAdminJS(panel.user);
+    assert.equal(gestor.isAdmin, false);
+    assert.equal(gestor.isSuperAdmin, false);
+    assert.equal(gestor.isEquipe, false);
+    assert.equal(panel.context.temPermissaoJS(gestor, 'create_users'), false);
+    for (const equipe of ['hotelaria', 'logistica']) {
+        assert.equal(panel.context.podeVerSolicitacaoJS(gestor, { equipe }), true);
+    }
+});
+
+function carregarFuncoes(context, ...nomes) {
+    for (const nome of nomes) {
+        const padrao = new RegExp(`^(?:(?:async )?function ${nome}|window\\.${nome} = (?:async )?function)\\([^\\n]*\\) \\{[\\s\\S]*?^\\};?$`, 'm');
+        const trecho = source.match(padrao);
+        assert.ok(trecho, nome);
+        vm.runInContext(trecho[0], context);
+    }
+}
+
+test('Supervisor opera em duas filas sem reabrir chamados ou apagar a avaliação', async () => {
+    const { context, profile, elements, errors } = createPanel();
+    Object.assign(profile, { role: 'gestor_operacional', nome: 'Operador' });
+    const docs = {
+        um: { equipe: 'logistica', status: 'pendente', usuarioId: 'paciente', avaliada: true, criadoEm: new Date().toISOString() },
+        dois: { equipe: 'hotelaria', status: 'pendente', prioridade: 'alta' }
+    };
+    context.window.db = { collection: nome => {
+        assert.equal(nome, 'solicitacoes');
+        return { doc: id => ({
+            get: async () => ({ exists: true, data: () => ({ ...docs[id] }) }),
+            update: async campos => Object.assign(docs[id], campos)
+        }) };
+    } };
+    context.firebase = context.window.firebase = { firestore: {
+        FieldValue: { serverTimestamp: Date.now }, Timestamp: { now: Date.now }
+    } };
+    context.confirm = () => true;
+    context.prompt = () => 'Sem necessidade';
+    context.fecharSolicitacaoModal = context.recarregarSolicitacoes = () => {};
+    elements.set('solucao-descricao', { value: '  Reparo verificado  ' });
+    vm.runInContext("let arquivosEvidencias = [{name:'comprovante.pdf', size:256, type:'application/pdf'}];", context);
+    context.window.obterEquipes = () => [{ id: 'logistica', slaMinutos: 45 }];
+    carregarFuncoes(context, 'alterarStatusSolicitacao', 'confirmarFinalizacao', 'uploadEvidenciasParaFirebase', 'cancelarSolicitacao', 'obterConfiguracaoSLAEquipe');
+    vm.runInContext(fs.readFileSync(path.join(__dirname, 'sla-pause-system.js'), 'utf8'), context);
+
+    await context.alterarStatusSolicitacao('um', 'finalizada');
+    assert.equal(docs.um.status, 'pendente');
+    await context.alterarStatusSolicitacao('um', 'em-andamento');
+    assert.equal(docs.um.responsavel, 'Operador');
+    await context.pausarSLA('um', 'Aguardando material');
+    assert.equal(docs.um.pausaAtiva.usuario, profile.uid);
+    await context.retomarSLA('um');
+    assert.equal(docs.um.slaEmPausa, false);
+    assert.equal(docs.um.historicopauas[0].motivo, 'Aguardando material');
+    await context.confirmarFinalizacao('um');
+    assert.equal(docs.um.status, 'finalizada');
+    assert.equal(docs.um.solucao, 'Reparo verificado');
+    assert.equal(docs.um.evidencias[0].nome, 'comprovante.pdf');
+    assert.equal(docs.um.metricas.slaMinutos, 45);
+    assert.equal(docs.um.avaliada, true);
+    assert.equal(docs.um.usuarioId, 'paciente');
+    await context.alterarStatusSolicitacao('um', 'em-andamento');
+    assert.equal(docs.um.status, 'finalizada');
+    await context.cancelarSolicitacao('dois');
+    assert.equal(docs.dois.status, 'cancelada');
+    assert.equal(docs.dois.motivoCancelamento, 'Sem necessidade');
+    assert.equal(docs.dois.prioridade, 'alta');
+    assert.deepEqual(errors, []);
+});
+
+test('chamadas administrativas diretas do Supervisor são negadas antes de consultar ou escrever', async () => {
+    const { context, profile, elements, toasts, errors } = createPanel();
+    const { window } = context;
+    Object.assign(profile, { role: 'gestor_operacional', permissoes: { criarUsuarios: true } });
+    window.userRole = 'super_admin'; // o valor de exibição não autoriza operações
+    let acessos = 0;
+    window.db = { collection: () => { acessos++; throw Error('Acesso inesperado'); } };
+    window.auth.sendPasswordResetEmail = window.auth.createUserWithEmailAndPassword = () => { acessos++; };
+    elements.set('usuario-tipo', { value: 'gestor_operacional' });
+    carregarFuncoes(context, 'criarNovoUsuario', 'criarUsuarioSeguro', 'salvarUsuarioEditado', 'removerAcompanhante',
+        'salvarEdicaoAcompanhante', 'confirmarAlteracaoSenhaAdmin', 'showManageUsersModal', 'carregarUsuarios');
+    // Esta função tem uma definição provisória antes da implementação.
+    vm.runInContext(between('window.limparDadosTeste = async function()', 'window.verificarEstatisticas ='), context);
+    const chamadas = [
+        () => window.criarNovoUsuario(), () => window.criarUsuarioSeguro('outro@example.invalid', '', {}, 'usuarios_equipe'),
+        () => window.salvarUsuarioEditado('outro', 'usuarios_admin'), () => window.showManageUsersModal(), () => window.carregarUsuarios(),
+        () => context.removerAcompanhante('outro', '101'), () => context.salvarEdicaoAcompanhante({ preventDefault() {} }),
+        () => window.confirmarAlteracaoSenhaAdmin('outro', 'outro@example.invalid'), () => window.limparDadosTeste()
+    ];
+    for (const chamada of chamadas) {
+        const antes = toasts.length;
+        await chamada();
+        assert.ok(toasts.slice(antes).some(([, , tipo]) => tipo === 'error'));
+    }
+    assert.equal(acessos, 0);
+    assert.deepEqual(errors, []);
+});
+
+test('menu do Supervisor identifica o perfil e permite trocar apenas a senha da sessão', async () => {
+    const { context, profile, user, elements, errors } = createPanel();
+    profile.role = 'gestor_operacional';
+    const ocultos = ['btn-novo-usuario', 'manage-users-btn', 'acompanhantes-btn', 'limpeza-btn', 'dashboard-btn', 'satisfacao-btn', 'metricas-btn'];
+    for (const id of [...ocultos, 'relatorios-btn', 'panel-title']) elements.set(id, element());
+    context.forceRemoveDebugButtons = () => {};
+    carregarFuncoes(context, 'atualizarVisibilidadeBotoes', 'alterarMinhaSenha');
+    context.atualizarVisibilidadeBotoes();
+    for (const id of ocultos) assert.equal(elements.get(id).style.display, 'none', id);
+    assert.equal(elements.get('relatorios-btn').style.display, 'inline-flex');
+    assert.match(elements.get('panel-title').textContent, /Supervisor/);
+    assert.match(elements.get('user-role-badge').textContent, /Supervisor/);
+
+    const passos = [];
+    elements.set('senha-atual', { value: 'anterior-teste' });
+    elements.set('nova-senha-propria', { value: 'nova-teste' });
+    elements.set('confirmar-nova-senha-propria', { value: 'nova-teste' });
+    context.firebase = { auth: { EmailAuthProvider: { credential: (email, senha) => ({ email, senha }) } } };
+    user.reauthenticateWithCredential = async credencial => passos.push([user.uid, credencial.email, credencial.senha]);
+    user.updatePassword = async senha => passos.push([user.uid, senha]);
+    context.fecharModalMinhaSenha = () => {};
+    await context.window.alterarMinhaSenha();
+    assert.deepEqual(passos, [[user.uid, user.email, 'anterior-teste'], [user.uid, 'nova-teste']]);
+    assert.deepEqual(errors, []);
+});
+
+test('somente o super admin ativo no servidor pode criar o perfil Supervisor', async () => {
+    const { context, profile, elements } = createPanel();
+    const { window } = context;
+    let roleServidor = 'admin';
+    let contas = 0;
+    const gravados = [];
+    window.db = { collection: nome => {
+        assert.equal(nome, 'usuarios_admin');
+        return { doc: uid => ({
+            get: async opcoes => {
+                assert.equal(opcoes.source, 'server');
+                return { exists: true, data: () => ({ role: roleServidor, ativo: true }) };
+            },
+            set: async dados => gravados.push({ uid, ...dados })
+        }) };
+    } };
+    for (const [id, value] of Object.entries({
+        tipo: 'gestor_operacional', nome: 'Supervisor de teste', email: 'novo@example.invalid', senha: 'sintetica', equipe: ''
+    })) elements.set(`usuario-${id}`, { value });
+    elements.set('form-novo-usuario', element());
+    window.alterarTipoUsuario = window.closeCreateUserModal = () => {};
+    context.diagnosticarPermissoes = async () => {};
+    context.verificarEmailExistente = async () => false;
+    window.firebaseConfig = { projectId: 'demo-teste' };
+    context.firebase = window.firebase = {
+        firestore: { FieldValue: { serverTimestamp: Date.now } },
+        initializeApp: () => ({
+            auth: () => ({ createUserWithEmailAndPassword: async () => { contas++; return { user: { uid: 'novo' } }; }, signOut: async () => {} }),
+            delete: async () => {}
+        })
+    };
+    carregarFuncoes(context, 'criarNovoUsuario');
+    profile.permissoes = { criarUsuarios: true };
+    await window.criarNovoUsuario();
+    assert.equal(contas, 0); // demovido mesmo com super_admin ainda em memória
+    roleServidor = 'super_admin';
+    await window.criarNovoUsuario();
+    assert.equal(contas, 1);
+    assert.equal(gravados.length, 1);
+    assert.equal(gravados[0].uid, 'novo');
+    assert.equal(gravados[0].role, 'gestor_operacional');
+    assert.equal(gravados[0].ativo, true);
+    assert.equal(window.auth.currentUser.uid, profile.uid);
+});
+
+test('super admin atribui Supervisor a uma conta de equipe sem deixar dois vínculos', async () => {
+    const { context, elements, errors } = createPanel();
+    const dados = { email: 'equipe@example.invalid', nome: 'Operador', ativo: true, equipe: 'logistica' };
+    const gravacoes = [];
+    let commits = 0;
+    context.window.db = {
+        collection: colecao => ({ doc: id => ({ colecao, id, get: async () => ({ exists: true, data: () => dados }) }) }),
+        batch: () => ({
+            set: (ref, perfil) => gravacoes.push([ref.colecao, ref.id, perfil]),
+            delete: ref => gravacoes.push([ref.colecao, ref.id]),
+            commit: async () => { commits++; }
+        })
+    };
+    context.window.carregarUsuarios = async () => {};
+    context.fecharModalEditarUsuario = () => {};
+    for (const [campo, value] of Object.entries({
+        nome: dados.nome, email: dados.email, 'tipo-acesso': 'admin', role: 'gestor_operacional'
+    })) elements.set(`edit-${campo}`, { value });
+    carregarFuncoes(context, 'salvarUsuarioEditado');
+    await context.window.salvarUsuarioEditado('conta', 'usuarios_equipe');
+    assert.equal(commits, 1);
+    const [[destino, id, atualizado], origem] = gravacoes;
+    assert.equal(destino, 'usuarios_admin');
+    assert.equal(id, 'conta');
+    assert.equal(atualizado.role, 'gestor_operacional');
+    assert.equal(atualizado.equipe, null);
+    assert.deepEqual(origem, ['usuarios_equipe', 'conta']);
+    assert.deepEqual(errors, []);
+});
+
+test('relatório e planilha incluem equipes personalizadas sem promover o Supervisor ou a equipe', async () => {
+    const { context, profile, toasts } = createPanel();
+    const { window } = context;
+    profile.role = window.userRole = 'gestor_operacional';
+    let leituras = 0;
+    window.db = { collection: nome => {
+        assert.equal(nome, 'solicitacoes');
+        return { get: async () => {
+            leituras++;
+            return { docs: ['hotelaria', 'logistica'].map(equipe => ({ id: equipe, data: () => ({
+                equipe, descricao: 'Receber <material>'
+            }) })) };
+        } };
+    } };
+    let planilha, arquivo;
+    context.document.addEventListener = () => {};
+    context.document.createElement = () => ({ ...element(), addEventListener() {} });
+    context.XLSX = window.XLSX = { utils: {
+        book_new: () => ({}), json_to_sheet: itens => { planilha = Array.from(itens, i => i.Equipe); return {}; },
+        book_append_sheet() {}
+    }, writeFile: (_, nome) => { arquivo = nome; } };
+    carregarFuncoes(context, 'mostrarRelatorios', 'gerarRelatorioAdmin', 'gerarRelatorioHTML', 'calcularEstatisticas',
+        'gerarListaDetalhada', 'getCorEquipe', 'getCorStatus', 'getTextoStatus', 'getCorPrioridade', 'exportarDados');
+    window.mostrarRelatorios();
+    await context.gerarRelatorioAdmin();
+    await context.exportarDados();
+    const relatorio = context.document.body.children.find(el => el.id === 'modal-relatorio').innerHTML;
+    assert.match(relatorio, /hotelaria \(1 solicitações\)/);
+    assert.match(relatorio, /logistica \(1 solicitações\)/);
+    assert.match(relatorio, /Receber &lt;material&gt;/);
+    assert.deepEqual(planilha, ['hotelaria', 'logistica']);
+    assert.match(arquivo, /\.xlsx$/);
+    assert.equal(window.userRole, 'gestor_operacional');
+    profile.role = window.userRole = 'equipe';
+    window.mostrarRelatorios();
+    await context.gerarRelatorioAdmin();
+    await context.exportarDados();
+    assert.equal(window.userRole, 'equipe');
+    assert.equal(leituras, 2);
+    assert.equal(toasts.at(-1)[2], 'error');
+});
 
 test('libera as duas travas apos carregar e permite nova consulta', async () => {
     const panel = createPanel();

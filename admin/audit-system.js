@@ -212,7 +212,7 @@ function atualizarPresenca(status, isSync = false) {
     const presencaData = {
         userId: user.uid,
         email: user.email,
-        role: window.currentUser?.role || 'desconhecido',
+        role: (window.usuarioAdmin?.uid === user.uid && window.usuarioAdmin.role) || window.currentUser?.role || 'desconhecido',
         lastActivity: firebase.firestore.FieldValue.serverTimestamp(),
         page: window.location.pathname,
         status: status,

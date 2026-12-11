@@ -136,7 +136,7 @@ class ValidationHelper {
      * @returns {object} {valid: bool, message: string}
      */
     validateRole(role) {
-        const ALLOWED_ROLES = ['super_admin', 'admin', 'equipe', 'acompanhante', 'recepcao'];
+        const ALLOWED_ROLES = ['super_admin', 'admin', 'gestor_operacional', 'equipe', 'acompanhante', 'recepcao'];
 
         if (!role || typeof role !== 'string') {
             return { valid: false, message: 'Role é obrigatório' };

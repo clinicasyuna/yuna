@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
+const { serverTimestamp, deleteField, Timestamp } = require('firebase/firestore');
 
 const REGRAS = process.env.YUNA_RULES || path.join(__dirname, '..', '..', 'firestore.rules');
 let env;
@@ -23,6 +24,7 @@ const U = {
     eqInativa: ['eqInativaUid', 'eqi@x.test'],
     admin: ['adminUid', 'admin@x.test'],
     adminInativo: ['adminInativoUid', 'admi@x.test'],
+    supervisor: ['supervisorUid', 'supervisor@x.test'],
     superAdmin: ['superUid', 'super@x.test']
 };
 
@@ -325,3 +327,212 @@ for (const [descricao, quem, esperado, operacao] of CASOS) {
         await (esperado === 'ok' ? assertSucceeds(resultado) : assertFails(resultado));
     });
 }
+
+const papelSupervisor = 'gestor_operacional';
+const [uid, email] = U.supervisor;
+const nome = 'Clara';
+const agora = () => new Date().toISOString();
+const fimPausa = { slaEmPausa: false, pausaAtiva: null, motivoPausa: null };
+function iniciar(t = agora()) {
+    return { status: 'em-andamento', dataAtualizacao: t, responsavel: nome,
+        dataInicioAtendimento: t, tempoInicioAtendimento: serverTimestamp(),
+        tempoEsperaMinutos: 3, metricas: { tempoEspera: 3, dataInicio: t } };
+}
+function pausar(t = agora()) {
+    const motivo = 'Aguardando material';
+    return { slaEmPausa: true, motivoPausa: motivo, ultimaAtualizacao: t,
+        pausaAtiva: { motivo, dataInicio: t, timestamp: Timestamp.fromDate(new Date(t)), usuario: uid, email } };
+}
+function retomar(pausa, minutos = 0, historico = [], total = 0, t = agora()) {
+    return { ...fimPausa, historicopauas: [...historico, { ...pausa, dataFim: t, duracao: minutos }],
+        tempoTotalEmPausa: total + minutos, ultimaAtualizacao: t };
+}
+const criacao = '2026-01-01T10:00:00.000Z';
+function finalizar(t = agora()) {
+    return { status: 'finalizada', dataFinalizacao: t, dataAtualizacao: t, responsavel: nome,
+        finalizadoEm: serverTimestamp(), tempoFinalizacao: serverTimestamp(), ...fimPausa };
+}
+function cancelar(t = agora()) {
+    return { status: 'cancelada', dataAtualizacao: t, dataCancelamento: t, canceladoPor: nome,
+        canceladoEm: serverTimestamp(), ...fimPausa, motivoCancelamento: 'Pedido duplicado' };
+}
+const evidencia = () => ({ nome: 'foto.png', tamanho: 512, tipo: 'image/png', uploadedAt: agora() });
+
+async function prepararSupervisor({ ativo = true, dados = {} } = {}) {
+    await semear();
+    await env.withSecurityRulesDisabled(async ctx => {
+        const d = ctx.firestore();
+        await Promise.all([
+            d.doc(`usuarios_admin/${uid}`).set({ role: papelSupervisor, nome, email, ativo }),
+            // Uma identidade duplicada ou um chamado próprio não podem abrir um caminho alternativo.
+            d.doc(`usuarios_equipe/${uid}`).set({ equipe: 'higienizacao', email, ativo: true }),
+            d.doc('solicitacoes/operacional').set({ usuarioId: uid, userId: uid, equipe: 'higienizacao',
+                status: 'pendente', criadoEm: criacao, avaliada: false, ...dados })
+        ]);
+    });
+    const d = db('supervisor');
+    return { d, ref: d.doc('solicitacoes/operacional') };
+}
+
+test('Supervisor: inicia, pausa e retoma mais de uma vez; finaliza com solução, evidências e métricas', async () => {
+    const { d, ref } = await prepararSupervisor();
+    await assertSucceeds(d.collection('solicitacoes').get());
+    await assertSucceeds(d.collection('equipes').get());
+    await assertSucceeds(d.doc(`usuarios_admin/${uid}`).get());
+    await assertSucceeds(ref.update(iniciar()));
+    let historico = [];
+    for (let i = 0; i < 2; i++) {
+        const pausa = pausar();
+        await assertSucceeds(ref.update(pausa));
+        const retomada = retomar((await ref.get()).data().pausaAtiva, 0, historico);
+        await assertSucceeds(ref.update(retomada));
+        historico = retomada.historicopauas;
+    }
+    const fim = finalizar();
+    await assertSucceeds(ref.update({ ...fim, solucao: 'Peça substituída.',
+        evidencias: Array.from({ length: 5 }, evidencia), possuiEvidencias: true,
+        tempoTotalMinutos: 12, tempoTrabalhoMinutos: 9, metricas: {
+            tempoTotal: 12, tempoTrabalho: 9, tempoEspera: 3, slaMinutos: 120, statusSLA: 'cumprido',
+            prioridade: 'media', percentualSLA: 1000, finalizadoEm: fim.dataFinalizacao, criadoEm: criacao
+        } }));
+    assert.equal((await ref.get()).data().avaliada, false);
+    await assertFails(ref.update(cancelar()));
+    await assertFails(ref.update(iniciar()));
+});
+
+test('Supervisor: cancela ou finaliza pendentes e em andamento (inclusive aliases) sem reabrir avaliação', async () => {
+    for (const status of ['pendente', 'em-andamento', 'em_andamento', 'em andamento']) {
+        const { ref } = await prepararSupervisor({ dados: { status, avaliada: true } });
+        await assertFails(ref.update({ ...finalizar(), avaliada: false }));
+        await assertSucceeds(ref.update(finalizar()));
+        assert.equal((await ref.get()).data().avaliada, true);
+        const { ref: outra } = await prepararSupervisor({ dados: { status } });
+        await assertSucceeds(outra.update(cancelar()));
+        await assertFails(outra.update(finalizar()));
+    }
+    const d = db('supervisor');
+    await assertFails(d.doc('solicitacoes/s4').update(finalizar()));
+    await assertFails(d.doc('solicitacoes/s4').update({ ...finalizar(), avaliada: true }));
+    await assertSucceeds(d.doc('solicitacoes/s4').update({ ...finalizar(), avaliada: false }));
+});
+
+test('Supervisor: métricas usam SLA personalizado e mantêm percentual e resultado coerentes', async () => {
+    const { ref } = await prepararSupervisor({ dados: { equipe: 'nutricao', criadoEm: Timestamp.fromDate(new Date(criacao)) } });
+    const fim = finalizar();
+    const metricas = { tempoTotal: 80, tempoTrabalho: 30, tempoEspera: 0, slaMinutos: 60, statusSLA: 'violado',
+        prioridade: 'media', percentualSLA: 75, finalizadoEm: fim.dataFinalizacao, criadoEm: criacao };
+    const dados = { ...fim, tempoTotalMinutos: 80, tempoTrabalhoMinutos: 30, metricas };
+    for (const alteracao of [{ percentualSLA: 100 }, { statusSLA: 'cumprido' }, { criadoEm: fim.dataFinalizacao },
+        { slaMinutos: 8, percentualSLA: 10 }, { slaMinutos: 4800, percentualSLA: 6000, statusSLA: 'cumprido' }]) {
+        await assertFails(ref.update({ ...dados, metricas: { ...metricas, ...alteracao } }));
+    }
+    await assertSucceeds(ref.update(dados));
+});
+
+test('Supervisor: vínculo de equipe e propriedade do chamado não ampliam transições ou campos', async () => {
+    const { d, ref } = await prepararSupervisor();
+    const inicio = iniciar();
+    const fim = finalizar();
+    for (const dados of [
+        { status: 'finalizada' }, { ...inicio, usuarioId: 'outro' }, { ...inicio, equipe: 'hotelaria' },
+        { ...inicio, prioridade: 'alta' }, { ...inicio, responsavel: 'Outra pessoa' },
+        { ...inicio, metricas: { ...inicio.metricas, extras: true } }, { ...inicio, solucao: 'Antecipada' },
+        { ...inicio, metricas: { ...inicio.metricas, tempoEspera: 999 } }, { ...fim, avaliada: true },
+        { ...fim, avaliada: deleteField() }, { ...fim, satisfacao: { nota: 5 } }, { ...fim, notaAvaliacao: 1 },
+        { ...fim, finalizadoEm: Timestamp.fromMillis(0) }, { ...cancelar(), canceladoPor: 'Outra pessoa' },
+        { ...fim, possuiEvidencias: true }, { ...fim, evidencias: [evidencia()] },
+        { ...fim, possuiEvidencias: true, evidencias: [...Array.from({ length: 4 }, evidencia), { ...evidencia(), url: 'https://x.test' }] },
+        { ...fim, possuiEvidencias: true, evidencias: [{ ...evidencia(), tamanho: 10485761 }] },
+        { ...fim, possuiEvidencias: true, evidencias: Array.from({ length: 6 }, evidencia) }, pausar()
+    ]) await assertFails(ref.update(dados));
+    await assertFails(ref.update(avaliacaoPortal));
+    await assertFails(ref.delete());
+    await assertFails(d.collection('solicitacoes').add(novaSolicitacao(uid)));
+    await assertSucceeds(ref.update(inicio));
+    await assertFails(ref.update({ status: 'pendente' }));
+});
+
+test('Supervisor: pausas têm autor autenticado; retomada preserva motivo, histórico e total acumulado', async () => {
+    const historico = [{ motivo: 'Pausa anterior', duracao: 7 }];
+    const { ref } = await prepararSupervisor({ dados: { status: 'em_andamento', historicopauas: historico, tempoTotalEmPausa: 7 } });
+    // Horários inteiramente locais, independentes do momento em que a escrita sair da fila.
+    const pa = pausar('2026-01-03T10:00:00.000Z');
+    await assertFails(ref.update(retomar(pa.pausaAtiva)));
+    for (const alteracao of [{ usuario: 'outro' }, { email: 'outra@x.test' }, { motivo: 'Divergente' }, { surpresa: 1 }]) {
+        await assertFails(ref.update({ ...pa, pausaAtiva: { ...pa.pausaAtiva, ...alteracao } }));
+    }
+    await assertSucceeds(ref.update(pa));
+    await assertFails(ref.update(pausar()));
+    const ativa = (await ref.get()).data().pausaAtiva;
+    const re = retomar(ativa, 5, historico, 7, '2026-01-03T10:04:59.000Z');
+    await assertFails(ref.update({ ...re, tempoTotalEmPausa: 8 }));
+    await assertFails(ref.update({ ...re, historicopauas: [re.historicopauas[1]] }));
+    await assertFails(ref.update({ ...re, historicopauas: [historico[0], { ...re.historicopauas[1], motivo: 'Trocado' }] }));
+    await assertFails(ref.update(retomar(ativa, 999, historico, 7)));
+    await assertSucceeds(ref.update(re));
+});
+
+test('Supervisor: sem identidades, administração ou rotas de escrita do portal', async () => {
+    const { d } = await prepararSupervisor();
+    for (const colecao of ['usuarios_admin', 'usuarios_equipe', 'usuarios_acompanhantes', 'avaliacoes_satisfacao',
+        'usuarios_online', 'audit_logs', 'logs_auditoria', 'quartos_ocupados']) {
+        await assertFails(d.collection(colecao).get());
+    }
+    await assertFails(d.doc(`usuarios_admin/${uid}`).update({ role: 'super_admin' }));
+    await assertFails(d.doc('usuarios_admin/adminUid').update({ senha: 'x' }));
+    await assertFails(d.doc('usuarios_equipe/manutUid').update({ ativo: false }));
+    await assertFails(d.doc('usuarios_acompanhantes/pre1').delete());
+    await assertFails(d.doc(`usuarios_acompanhantes/${uid}`).set({ uid, email }));
+    await assertFails(d.doc('quartos_ocupados/909').set({ acompanhanteId: uid }));
+    await assertFails(d.collection('avaliacoes_satisfacao').add({ usuarioId: uid, nota: 5 }));
+    await assertFails(d.doc('equipes/nutricao').update({ nome: 'Outra' }));
+    await assertFails(d.doc('contadores_solicitacao/20261208').update({ sequencia: 0 }));
+});
+
+test('Supervisor: somente logs próprios imutáveis e presença própria, sem acesso ao monitoramento', async () => {
+    const { d } = await prepararSupervisor();
+    const log = { userId: uid, userEmail: email, userRole: papelSupervisor, resource: 'solicitacoes',
+        action: 'update', resourceId: 's1', timestamp: serverTimestamp(), details: {}, metadata: {} };
+    const logs = d.collection('audit_logs');
+    const gravado = await assertSucceeds(logs.add(log));
+    await assertFails(gravado.delete());
+    await assertFails(logs.add({ ...log, userId: 'adminUid' }));
+    await assertFails(logs.add({ ...log, userRole: 'super_admin' }));
+    await assertFails(logs.add({ ...log, action: 'delete', resource: 'usuarios_admin' }));
+    const legado = { acao: 'STATUS_CHANGE_ERROR', usuarioId: uid, usuarioEmail: email,
+        userRole: papelSupervisor, timestamp: Timestamp.now(), detalhes: {} };
+    await assertSucceeds(d.collection('logs_auditoria').add(legado));
+    await assertFails(d.collection('logs_auditoria').add({ ...legado, usuarioId: 'anonimo' }));
+    await assertFails(d.collection('logs_auditoria').add({ ...legado, acao: 'PASSWORD_CHANGED' }));
+    const presenca = { userId: uid, email, role: papelSupervisor, status: 'online', page: '/admin/',
+        lastActivity: serverTimestamp(), sessionId: 'sessao', sessionStart: Timestamp.now() };
+    const propria = d.doc(`usuarios_online/${uid}`);
+    await assertSucceeds(propria.set(presenca));
+    await assertSucceeds(propria.set({ ...presenca, status: 'offline' }));
+    await assertFails(propria.set({ ...presenca, role: 'admin' }));
+    await assertFails(d.doc('usuarios_online/adminUid').set(presenca));
+});
+
+test('Supervisor inativo: nem atendimento, fila ou SLA mesmo com vínculo de equipe ativo', async () => {
+    const { d, ref } = await prepararSupervisor({ ativo: false, dados: { status: 'em-andamento' } });
+    await assertFails(d.collection('solicitacoes').get());
+    await assertFails(ref.get());
+    await assertFails(ref.update(pausar()));
+    await assertFails(ref.update(cancelar()));
+    await assertFails(d.collection('equipes').get());
+    await assertFails(d.doc(`usuarios_admin/${uid}`).update({ ativo: true }));
+});
+
+test('Somente super_admin cria ou atribui o perfil Supervisor na coleção canônica', async () => {
+    await prepararSupervisor();
+    const perfil = { role: papelSupervisor, ativo: true, email };
+    for (const ator of ['admin', 'hig', 'bia', 'supervisor']) {
+        await assertFails(db(ator).doc('usuarios_admin/novoSupervisor').set(perfil));
+        await assertFails(db(ator).doc('usuarios_admin/adminUid').update({ role: papelSupervisor }));
+    }
+    await assertFails(db('admin').doc('usuarios_equipe/manutUid').update({ role: papelSupervisor }));
+    await assertFails(db('bia').doc('usuarios_acompanhantes/biaUid').set(perfil));
+    await assertSucceeds(db('superAdmin').doc('usuarios_admin/novoSupervisor').set(perfil));
+    await assertSucceeds(db('superAdmin').doc('usuarios_admin/adminInativoUid').update({ role: papelSupervisor, ativo: true }));
+    await assertSucceeds(db('adminInativo').collection('solicitacoes').get());
+});

@@ -16,8 +16,8 @@ function carregarModulo({ docs = {}, role = 'super_admin', falharLeitura = false
     const toasts = [];
     const window = {
         userRole: role,
-        usuarioAdmin: { role, email: 'admin@example.invalid' },
-        auth: { currentUser: { email: 'admin@example.invalid' } },
+        usuarioAdmin: { role, uid: 'operador-ficticio', ativo: true, email: 'admin@example.invalid' },
+        auth: { currentUser: { uid: 'operador-ficticio', email: 'admin@example.invalid' } },
         showToast: (titulo, mensagem, tipo) => toasts.push([tipo, mensagem]),
         db: {
             collection: () => ({
@@ -104,6 +104,23 @@ test('usuario sem permissao nao cria equipe', async () => {
 
     assert.equal(Object.keys(store).length, 0);
     assert.match(toasts[0][1], /Acesso negado/);
+});
+
+test('Supervisor lê o catálogo mas não abre o cadastro nem cria equipes', async () => {
+    const { window, store, campos, toasts, context } = carregarModulo({
+        role: 'gestor_operacional', docs: { logistica: { nome: 'Logística', ativo: true } }
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, 'admin-permissions.js'), 'utf8'), context);
+    window.usuarioAdmin.ativo = true;
+    window.usuarioAdmin.permissoes = { criarUsuarios: true };
+    window.userRole = 'super_admin';
+    await window.carregarEquipes(true);
+    assert.deepEqual(Object.keys(window.criarMapaEquipesVazio()).sort(), ['higienizacao', 'hotelaria', 'logistica', 'manutencao']);
+    campos['equipe-nome'].value = 'Nutrição';
+    window.abrirModalNovaEquipe();
+    await window.criarNovaEquipe();
+    assert.deepEqual(Object.keys(store), ['logistica']);
+    assert.equal(toasts.filter(([tipo, mensagem]) => tipo === 'error' && mensagem.includes('Acesso negado')).length, 2);
 });
 
 test('falha de leitura no Firestore mantem as equipes padrao', async () => {

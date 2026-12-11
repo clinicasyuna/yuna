@@ -27,19 +27,25 @@ const SLA_PAUSE_STRUCTURE = {
  * PAUSAR SLA
  * Pausa o cronômetro de SLA registrando motivo e usuário
  */
-async function pausarSLA(solicitacaoId, motivo, usuario) {
+async function pausarSLA(solicitacaoId, motivo) {
     try {
+        const usuario = window.auth?.currentUser;
         if (!solicitacaoId || !motivo || !usuario) {
             throw new Error('Parâmetros obrigatórios faltando');
         }
+        motivo = motivo.trim();
+        if (motivo.length < 10) throw new Error('Digite um motivo com pelo menos 10 caracteres');
 
         const doc = await window.db.collection('solicitacoes').doc(solicitacaoId).get();
         if (!doc.exists) throw new Error('Solicitação não encontrada');
 
         const solicitacao = doc.data();
+        if (window.usuarioAdmin?.uid !== usuario.uid || !podeVerSolicitacaoJS(window.usuarioAdmin, solicitacao)) {
+            throw new Error('Sem permissão para pausar esta solicitação');
+        }
 
         // Validações
-        if (solicitacao.status !== 'em-andamento') {
+        if (normalizarStatusSolicitacao(solicitacao.status) !== 'em-andamento') {
             throw new Error('Só é possível pausar SLA de solicitações em andamento');
         }
 
@@ -50,7 +56,7 @@ async function pausarSLA(solicitacaoId, motivo, usuario) {
         // Nova pausa
         const agora = new Date();
         const pausaAtiva = {
-            motivo: motivo.trim(),
+            motivo,
             dataInicio: agora.toISOString(),
             usuario: usuario.uid || usuario,
             email: usuario.email || '',
@@ -107,8 +113,9 @@ async function pausarSLA(solicitacaoId, motivo, usuario) {
  * RETOMAR SLA
  * Retoma o cronômetro de SLA e registra o tempo em pausa
  */
-async function retomarSLA(solicitacaoId, usuario) {
+async function retomarSLA(solicitacaoId) {
     try {
+        const usuario = window.auth?.currentUser;
         if (!solicitacaoId) {
             throw new Error('ID da solicitação obrigatório');
         }
@@ -117,9 +124,12 @@ async function retomarSLA(solicitacaoId, usuario) {
         if (!doc.exists) throw new Error('Solicitação não encontrada');
 
         const solicitacao = doc.data();
+        if (!usuario || window.usuarioAdmin?.uid !== usuario.uid || !podeVerSolicitacaoJS(window.usuarioAdmin, solicitacao)) {
+            throw new Error('Sem permissão para retomar esta solicitação');
+        }
 
         // Validações
-        if (solicitacao.status !== 'em-andamento') {
+        if (normalizarStatusSolicitacao(solicitacao.status) !== 'em-andamento') {
             throw new Error('Só é possível retomar SLA de solicitações em andamento');
         }
 
@@ -284,8 +294,8 @@ function gerarHTMLStatusPausa(solicitacao) {
                     <strong style="color: #d97706;">SLA EM PAUSA</strong>
                 </div>
                 <div style="font-size: 13px; color: #92400e; line-height: 1.6;">
-                    <div><strong>Motivo:</strong> ${pausa.motivo}</div>
-                    <div><strong>Pausado por:</strong> ${pausa.email || pausa.usuario}</div>
+                    <div><strong>Motivo:</strong> ${escaparTextoSolicitacao(pausa.motivo)}</div>
+                    <div><strong>Pausado por:</strong> ${escaparTextoSolicitacao(pausa.email || pausa.usuario)}</div>
                     <div><strong>Duração:</strong> ${duracao} minutos (desde ${inicio.toLocaleTimeString('pt-BR')})</div>
                 </div>
             </div>
@@ -305,9 +315,9 @@ function gerarHTMLStatusPausa(solicitacao) {
             const fim = new Date(pausa.dataFim);
             html += `
                 <div style="padding: 8px; border-bottom: 1px solid #e5e7eb; margin-bottom: 8px;">
-                    <div><strong>#${idx + 1}</strong> - ${pausa.duracao} min (${pausa.motivo})</div>
+                    <div><strong>#${idx + 1}</strong> - ${escaparTextoSolicitacao(pausa.duracao)} min (${escaparTextoSolicitacao(pausa.motivo)})</div>
                     <div>${inicio.toLocaleString('pt-BR')} até ${fim.toLocaleTimeString('pt-BR')}</div>
-                    <div style="color: #9ca3af;">Por: ${pausa.email || pausa.usuario}</div>
+                    <div style="color: #9ca3af;">Por: ${escaparTextoSolicitacao(pausa.email || pausa.usuario)}</div>
                 </div>
             `;
         });
@@ -393,7 +403,7 @@ async function executarPausarSLA(solicitacaoId, equipe) {
             throw new Error('Usuário não autenticado');
         }
 
-        const resultado = await pausarSLA(solicitacaoId, motivo, window.auth.currentUser);
+        await pausarSLA(solicitacaoId, motivo);
 
         showToast('Sucesso', 'SLA pausado com sucesso! ⏸️', 'success');
 
@@ -423,7 +433,7 @@ async function executarRetomarSLA(solicitacaoId) {
             throw new Error('Usuário não autenticado');
         }
 
-        const resultado = await retomarSLA(solicitacaoId, window.auth.currentUser);
+        const resultado = await retomarSLA(solicitacaoId);
 
         showToast(
             'Sucesso',
