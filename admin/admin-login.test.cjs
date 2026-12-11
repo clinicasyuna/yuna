@@ -297,6 +297,28 @@ test('menu do Supervisor identifica o perfil e permite trocar apenas a senha da 
     assert.deepEqual(errors, []);
 });
 
+test('abrir Criar Usuário pela navegação oferece Supervisor só ao super admin', async () => {
+    const { context, profile, elements } = createPanel();
+    const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+    const select = html.match(/<select id="usuario-tipo"[^>]*>([\s\S]*?)<\/select>/)[1];
+    const options = Array.from(select.matchAll(/<option value="([^"]*)"([^>]*)>/g), ([, value, attrs]) => ({
+        value, hidden: attrs.includes('hidden'), disabled: attrs.includes('disabled')
+    }));
+    elements.set('usuario-tipo', { options, value: '' });
+    elements.set('modal-novo-usuario', element(true));
+    context.window.debugModals = context.window.alterarTipoUsuario = () => {};
+    carregarFuncoes(context, 'mostrarSecaoPainel', 'showCreateUserModal');
+    profile.permissoes = { criarUsuarios: true };
+    for (const role of ['super_admin', 'admin', 'super_admin']) {
+        profile.role = role;
+        await context.mostrarSecaoPainel('create-user');
+        const supervisor = options.find(o => o.value === 'gestor_operacional');
+        assert.ok(supervisor);
+        assert.equal(supervisor.hidden, role !== 'super_admin');
+        assert.equal(supervisor.disabled, role !== 'super_admin');
+    }
+});
+
 test('somente o super admin ativo no servidor pode criar o perfil Supervisor', async () => {
     const { context, profile, elements } = createPanel();
     const { window } = context;

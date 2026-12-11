@@ -1526,28 +1526,8 @@ async function mostrarSecaoPainel(secao) {
                 showToast('Erro', 'Função de logs não disponível', 'error');
             }
         } else if (secao === 'create-user') {
-            const modal = document.getElementById('modal-novo-usuario');
             document.getElementById('admin-panel')?.classList.remove('hidden');
-            if (modal) {
-                // Garantir que o modal esteja anexado ao body
-                if (modal.parentElement !== document.body) {
-                    debugLog('[DEBUG] Modal criar usuário não está no body, movendo...');
-                    document.body.appendChild(modal);
-                }
-                
-                modal.classList.remove('hidden');
-                modal.style.display = 'flex';
-                modal.style.zIndex = '999999';
-                modal.style.visibility = 'visible';
-                modal.style.opacity = '1';
-                modal.style.position = 'fixed';
-                modal.style.top = '0';
-                modal.style.left = '0';
-                modal.style.width = '100vw';
-                modal.style.height = '100vh';
-            }
-            setTimeout(() => document.getElementById('usuario-nome')?.focus(), 300);
-            debugLog('[DEBUG] mostrarSecaoPainel: exibindo modal-novo-usuario');
+            window.showCreateUserModal();
         } else if (secao === 'manage-users' || secao === 'gerenciar-usuarios') {
             const modal = document.getElementById('manage-users-modal');
             document.getElementById('admin-panel')?.classList.remove('hidden');
@@ -2467,20 +2447,11 @@ window.showCreateUserModal = function() {
         // Personalizar opções baseadas nas permissões
         const tipoSelect = document.getElementById('usuario-tipo');
         if (tipoSelect) {
-            // Limpar opções atuais
-            tipoSelect.innerHTML = '<option value="">Selecione o tipo</option>';
-            
-            // Adicionar opções baseadas nas permissões
-            if (userRole === 'super_admin' || podecriarUsuarios) {
-                tipoSelect.innerHTML += '<option value="equipe">👥 Usuário de Equipe</option>';
-                tipoSelect.innerHTML += '<option value="admin">🔐 Administrador</option>';
-            }
-            if (userRole === 'super_admin') {
-                tipoSelect.innerHTML += '<option value="gestor_operacional">Supervisor</option>';
-            }
-            
-            if (userRole === 'super_admin' || podeCriarAcompanhantes) {
-                tipoSelect.innerHTML += '<option value="acompanhante">👨‍👩‍👧‍👦 Acompanhante</option>';
+            tipoSelect.value = '';
+            for (const opcao of tipoSelect.options) {
+                const restrita = !!opcao.value && !podeCriarTipoUsuarioJS(usuarioAdmin, opcao.value);
+                opcao.hidden = restrita;
+                opcao.disabled = restrita;
             }
             window.alterarTipoUsuario();
             
