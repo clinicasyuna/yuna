@@ -42,6 +42,8 @@ existente, abra **Gerenciar Usuarios > Editar**, selecione o tipo de acesso
 **Administrador** e o nivel **Supervisor**. Nao selecione um departamento.
 No painel o nome exibido e **Supervisor**; no Firestore a chave desse mesmo
 perfil e `gestor_operacional`, na colecao `usuarios_admin`.
+Na tela de login, selecione **Supervisor** em **Tipo de Acesso** e entre com
+seu e-mail e senha, sem selecionar um departamento.
 
 - O Supervisor acompanha todas as filas, inclusive de equipes personalizadas.
   No chamado pendente pode iniciar o atendimento. Durante o atendimento pode
